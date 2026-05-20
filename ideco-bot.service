@@ -1,0 +1,14 @@
+[Unit]
+Description=iDeco Artifact Bot
+After=network.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/opt/ideco-artifact-bot
+ExecStart=/opt/ideco-artifact-bot/.venv/bin/python main.py
+Restart=always
+RestartSec=5
+EnvironmentFile=/opt/ideco-artifact-bot/.env
+
+[Install]
+WantedBy=multi-user.target
