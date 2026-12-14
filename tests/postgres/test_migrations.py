@@ -12,9 +12,14 @@ def test_migrations_are_idempotent_and_record_checksums(pg_database):
     admin, _ = pg_database
     with psycopg.connect(admin, autocommit=True) as conn:
         bootstrap_roles(conn)
-        assert apply_migrations(conn) == ["001_identity_materials.sql"]
+        assert apply_migrations(conn) == [
+            "001_identity_materials.sql",
+            "002_budget_jobs.sql",
+        ]
         assert apply_migrations(conn) == []
-        row = conn.execute("SELECT version, length(checksum) FROM ideco.schema_migrations").fetchone()
+        row = conn.execute(
+            "SELECT version, length(checksum) FROM ideco.schema_migrations"
+        ).fetchone()
         assert row == ("001_identity_materials.sql", 64)
 
 
@@ -35,11 +40,19 @@ def test_failed_migration_rolls_back_ddl_and_version_record(pg_database, tmp_pat
     with psycopg.connect(admin, autocommit=True) as conn:
         bootstrap_roles(conn)
         apply_migrations(conn)
-        (tmp_path / "002_broken.sql").write_text("CREATE TABLE ideco.must_not_survive(id int); SELECT 1/0;")
+        (tmp_path / "003_broken.sql").write_text(
+            "CREATE TABLE ideco.must_not_survive(id int); SELECT 1/0;"
+        )
         with pytest.raises(psycopg.errors.DivisionByZero):
             apply_migrations(conn, tmp_path)
-        assert conn.execute("SELECT to_regclass('ideco.must_not_survive')").fetchone()[0] is None
-        assert conn.execute("SELECT count(*) FROM ideco.schema_migrations").fetchone()[0] == 1
+        assert (
+            conn.execute("SELECT to_regclass('ideco.must_not_survive')").fetchone()[0]
+            is None
+        )
+        assert (
+            conn.execute("SELECT count(*) FROM ideco.schema_migrations").fetchone()[0]
+            == 2
+        )
 
 
 def test_runtime_role_cannot_migrate_or_read_without_scope(pg_database):
@@ -62,3 +75,26 @@ def test_migration_refuses_outer_transaction_instead_of_leaking_owner_role(pg_da
         with conn.transaction():
             with pytest.raises(MigrationError, match="idle"):
                 apply_migrations(conn)
+
+
+def test_upgrade_from_published_first_migration_preserves_existing_data(
+    pg_database, tmp_path
+):
+    from uuid import uuid4
+
+    admin, _ = pg_database
+    migration_dir = Path(__file__).resolve().parents[2] / "db" / "migrations"
+    original = migration_dir / "001_identity_materials.sql"
+    (tmp_path / original.name).write_bytes(original.read_bytes())
+    user = uuid4()
+    with psycopg.connect(admin, autocommit=True) as conn:
+        bootstrap_roles(conn)
+        assert apply_migrations(conn, tmp_path) == ["001_identity_materials.sql"]
+        conn.execute("INSERT INTO ideco.users(id) VALUES (%s)", (user,))
+        assert apply_migrations(conn) == ["002_budget_jobs.sql"]
+        assert (
+            conn.execute("SELECT id FROM ideco.users WHERE id=%s", (user,)).fetchone()[
+                0
+            ]
+            == user
+        )
