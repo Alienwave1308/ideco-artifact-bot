@@ -8,3 +8,5 @@ __pycache__/
 .pytest_cache/
 .coverage
 htmlcov/
+# Local planning includes source requirements and private workspace links.
+/docs/ideco/

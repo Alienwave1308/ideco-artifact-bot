@@ -13,7 +13,7 @@ class KnowledgeRepository(Protocol):
 
     A production adapter must additionally enforce scope in SQL/RLS. Legacy
     catalog rows without classification must never be treated as external.
-    No persistent adapter is implemented by this foundation slice.
+    The PostgreSQL adapter in db.repositories additionally enforces SQL/RLS.
     """
 
     def iter_metadata(self, principal: Principal) -> Iterable[SourceMetadata]: ...

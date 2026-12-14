@@ -5,6 +5,10 @@ import socket
 import pytest
 
 
+def pytest_addoption(parser):
+    parser.addoption("--require-postgres", action="store_true", help="Fail if PostgreSQL test binaries are missing")
+
+
 @pytest.fixture(autouse=True)
 def offline(monkeypatch):
     def blocked(*args, **kwargs):
