@@ -13,8 +13,9 @@ import os
 import tempfile
 from pathlib import Path
 
-from lxml import etree
 from pptx import Presentation
+from pptx.opc.constants import RELATIONSHIP_TYPE as RT
+from pptx.opc.packuri import PackURI
 
 _LO_LOCK = asyncio.Lock()
 
@@ -51,18 +52,26 @@ def merge_pptx(file_paths: list[str]) -> bytes:
     dest = Presentation()
     size_set = False
 
-    for path in file_paths:
+    for source_index, path in enumerate(file_paths, start=1):
         if not os.path.exists(path):
             continue
         if Path(path).suffix.lower() not in _SUPPORTED:
             continue
         try:
             src = Presentation(path)
+            slides = list(src.slides)
+            # Imported graphs include layouts, masters, themes and images. Their
+            # original names collide with the destination and other decks.
+            # Only filenames change, so relationship base directories stay valid.
+            for part in src.part.package.iter_parts():
+                part.partname = PackURI(
+                    f"{part.partname.baseURI}/ideco_import{source_index}_{part.partname.filename}"
+                )
             if not size_set:
                 dest.slide_width = src.slide_width
                 dest.slide_height = src.slide_height
                 size_set = True
-            for slide in src.slides:
+            for slide in slides:
                 _copy_slide(dest, slide)
         except Exception:
             pass
@@ -131,6 +140,11 @@ async def pptx_to_pdf(pptx_bytes: bytes) -> bytes:
 def _copy_slide(dest_prs: Presentation, src_slide) -> None:
     blank = dest_prs.slide_layouts[6]
     dest_slide = dest_prs.slides.add_slide(blank)
+    # The source supplies its own layout; leaving the blank layout here creates
+    # two layout relationships and makes slide.slide_layout ambiguous.
+    for r_id, rel in list(dest_slide.part.rels.items()):
+        if rel.reltype == RT.SLIDE_LAYOUT:
+            dest_slide.part.drop_rel(r_id)
 
     # Copy all rels from source slide → destination slide, build rId map
     rId_map: dict[str, str] = {}
@@ -151,14 +165,13 @@ def _copy_slide(dest_prs: Presentation, src_slide) -> None:
     if src_cSld is None:
         return
 
-    xml = etree.tostring(src_cSld, encoding="unicode")
-    for old, new in rId_map.items():
-        xml = xml.replace(f'r:embed="{old}"', f'r:embed="{new}"')
-        xml = xml.replace(f'r:link="{old}"', f'r:link="{new}"')
-        xml = xml.replace(f'r:id="{old}"', f'r:id="{new}"')
-        xml = xml.replace(f'r:href="{old}"', f'r:href="{new}"')
-
-    new_cSld = etree.fromstring(xml)
+    new_cSld = copy.deepcopy(src_cSld)
+    # Remap each reference exactly once: sequential string replacement can
+    # accidentally rewrite a newly assigned rId as another old rId.
+    for element in new_cSld.iter():
+        for attribute, value in list(element.attrib.items()):
+            if attribute.startswith(f"{{{_RNS}}}") and value in rId_map:
+                element.set(attribute, rId_map[value])
     dest_cSld = dest_slide._element.find(f"{{{_PNS}}}cSld")
     if dest_cSld is not None:
         dest_slide._element.replace(dest_cSld, new_cSld)

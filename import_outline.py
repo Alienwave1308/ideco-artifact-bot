@@ -3,7 +3,6 @@
 Запускать на сервере: python import_outline.py
 """
 import re
-import sys
 import os
 import requests
 from pathlib import Path
@@ -12,7 +11,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 OUTLINE_BASE = "https://marketing1.outline.ideco.dev"
-OUTLINE_TOKEN = "ol_api_wOLnxcqvMXJnLd7yzP5IiJCM0T4CCsb1Y0Y9d3"
+OUTLINE_TOKEN = os.getenv("OUTLINE_TOKEN", "")
 ROOT_DOC_ID = "362d73fe-f601-41dc-bb86-67fcb2b36c53"
 
 ARTIFACTS_DIR = os.getenv("ARTIFACTS_DIR", "/mnt/data/artifacts")
@@ -60,7 +59,8 @@ session.headers.update({
 
 
 def api(endpoint, **payload):
-    r = session.post(f"{OUTLINE_BASE}/api/{endpoint}", json=payload)
+    _require_token()
+    r = session.post(f"{OUTLINE_BASE}/api/{endpoint}", json=payload, timeout=30)
     r.raise_for_status()
     return r.json()
 
@@ -117,17 +117,10 @@ def infer_vendor(title_lower, parent_title_lower):
 
 
 # ── Импорт в SQLite ──────────────────────────────────────────────────────────
-sys.path.insert(0, "/opt/ideco-artifact-bot")
 import config  # noqa: E402
-config.DB_PATH = DB_PATH
-config.ARTIFACTS_DIR = ARTIFACTS_DIR
 
 from catalog.db import init_db, add_artifact, set_file_id, search_artifacts  # noqa: E402
 from storage.files import ensure_dirs, save_file  # noqa: E402
-
-init_db()
-ensure_dirs()
-
 
 def process_doc(doc_id, parent_title="", depth=0):
     doc = get_doc(doc_id)
@@ -186,12 +179,25 @@ def process_doc(doc_id, parent_title="", depth=0):
         process_doc(child["id"], parent_title=title, depth=depth + 1)
 
 
-print("=== Импорт артефактов из Outline ===")
-print(f"Хранилище: {ARTIFACTS_DIR}")
-print(f"База: {DB_PATH}")
-print()
+def _require_token() -> None:
+    if not OUTLINE_TOKEN.strip():
+        raise RuntimeError("OUTLINE_TOKEN is required to import from Outline")
 
-process_doc(ROOT_DOC_ID)
 
-print()
-print("=== Готово ===")
+def main() -> None:
+    _require_token()
+    config.DB_PATH = DB_PATH
+    config.ARTIFACTS_DIR = ARTIFACTS_DIR
+    init_db()
+    ensure_dirs()
+    print("=== Импорт артефактов из Outline ===")
+    print(f"Хранилище: {ARTIFACTS_DIR}")
+    print(f"База: {DB_PATH}")
+    print()
+    process_doc(ROOT_DOC_ID)
+    print()
+    print("=== Готово ===")
+
+
+if __name__ == "__main__":
+    main()

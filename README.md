@@ -384,3 +384,20 @@ LibreOffice нужен только для функции "Получить PDF"
 - **VK Max**: адаптер работает через polling (long polling к `botapi.max.ru`). При одновременном запуске с Telegram оба работают параллельно через `asyncio.gather`.
 - **Конвертация PDF**: использует LibreOffice в headless-режиме. Конвертация блокирующая (один файл за раз) — защищено `asyncio.Lock()`.
 - **ИИ**: при отсутствии `CLAUDE_API_KEY` или `AI_ENABLED=false` все AI-функции молча отключаются, меню упрощается.
+
+## Разработка нового ядра Ideco AI
+
+Статус и локальные проверки ветки релиза: [docs/release-2.0.md](docs/release-2.0.md).
+
+Локальные проверки без токенов, ботов и вызовов провайдера:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements-dev.lock
+.venv/bin/python -m pytest -q
+.venv/bin/python -m pip check
+```
+
+Lock-файл фиксирует тестовое окружение Python 3.13/macOS; совместимость production проверяется отдельно. Новые `core/contracts.py`, `core/auth/policies.py` и `core/knowledge/service.py` ещё не подключены к legacy-обработчикам. Наличие policy-тестов не означает, что старые боты уже изолируют партнёров.
+
+Для `import_outline.py` требуется `OUTLINE_TOKEN` из окружения; импорт Python-модуля не запускает синхронизацию. Удаление прежнего литерала в локальном коде не отзывает старый ключ и не удаляет его из опубликованной истории Git.

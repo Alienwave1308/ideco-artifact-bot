@@ -5,3 +5,6 @@ __pycache__/
 *.db
 /artifacts/
 .venv/
+.pytest_cache/
+.coverage
+htmlcov/

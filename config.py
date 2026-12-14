@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-BOT_TOKEN: str = os.environ["BOT_TOKEN"]
+BOT_TOKEN: str | None = os.getenv("BOT_TOKEN")
 ADMIN_IDS: list[int] = [
     int(x.strip()) for x in os.getenv("ADMIN_IDS", "").split(",") if x.strip()
 ]
@@ -18,3 +18,10 @@ MAX_ADMIN_IDS: list[int] = [
 
 CLAUDE_API_KEY: str | None = os.getenv("CLAUDE_API_KEY")
 AI_ENABLED: bool = os.getenv("AI_ENABLED", "true").lower() == "true"
+
+
+def require_bot_token() -> str:
+    """Validate Telegram credentials at channel startup, not during core imports."""
+    if not BOT_TOKEN or not BOT_TOKEN.strip():
+        raise RuntimeError("BOT_TOKEN is required to start Telegram")
+    return BOT_TOKEN

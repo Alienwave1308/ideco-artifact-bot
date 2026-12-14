@@ -16,12 +16,13 @@ logging.getLogger("adapters.max_bot").setLevel(logging.DEBUG)
 
 
 async def run_telegram() -> None:
+    token = config.require_bot_token()
     if config.PROXY_URL:
         session = AiohttpSession(proxy=config.PROXY_URL)
-        bot = Bot(token=config.BOT_TOKEN, session=session)
-        logging.info("Telegram: using proxy %s", config.PROXY_URL)
+        bot = Bot(token=token, session=session)
+        logging.info("Telegram: using configured proxy")
     else:
-        bot = Bot(token=config.BOT_TOKEN)
+        bot = Bot(token=token)
 
     dp = Dispatcher(storage=MemoryStorage())
     dp.include_router(admin.router)
@@ -40,6 +41,7 @@ async def run_max() -> None:
 
 
 async def main() -> None:
+    config.require_bot_token()
     init_db()
     ensure_dirs()
     logging.info("Ideco Artifact Bot started")
