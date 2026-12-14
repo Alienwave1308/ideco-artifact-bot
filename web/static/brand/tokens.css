@@ -1,0 +1,15 @@
+/* Ideco brand profile 1.0; generated from tokens.json. */
+:root {
+  --ideco-orange: #FF5A1A;
+  --ideco-deep-purple: #190F56;
+  --ideco-purple: #2B1786;
+  --ideco-ink: #000A14;
+  --ideco-lavender: #D9D8E6;
+  --ideco-pink: #FF4070;
+  --ideco-blue: #0372FF;
+  --ideco-cyan: #30D1FF;
+  --ideco-light-pink: #F7EAE7;
+  --ideco-light-lavender: #A3A9F5;
+  --ideco-muted-purple: #787CA9;
+  --font-primary: "Manrope", "Open Sans", sans-serif;
+}

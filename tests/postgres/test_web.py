@@ -407,3 +407,20 @@ def test_isolated_launcher_preserves_results_across_postgres_restart(
             UUID(int=20)
         )
         assert restarted.result(owner, job.id)["is_demo"]
+
+
+def test_runtime_serves_brand_assets_without_exposing_private_skill_or_letter_template(
+    site,
+):
+    client, *_ = site
+    logo = client.get("/static/brand/ideco-logo-orange.svg")
+    assert logo.status_code == 200
+    assert "#FF5A1A" in logo.text
+    for private_asset in [
+        "SKILL.md",
+        "Ideco-blank-pisma.docx",
+        "ideco-brand-style.zip",
+    ]:
+        assert client.get("/static/brand/" + private_asset).status_code == 404
+    font = client.get("/static/brand/fonts/manrope/Manrope-Regular-cyrillic.woff2")
+    assert font.status_code == 200 and font.content.startswith(b"wOF2")
