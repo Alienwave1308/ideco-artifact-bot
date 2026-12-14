@@ -1,0 +1,31 @@
+'use strict';
+const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+function notice(message) { const n=document.querySelector('#notice'); n.textContent=message; n.hidden=false; setTimeout(()=>{n.hidden=true;},6000); }
+async function api(url, body, extra={}) {
+  const response=await fetch(url,{method:body===undefined?'GET':'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||'',...extra},body:body===undefined?undefined:JSON.stringify(body)});
+  const data=await response.json();
+  if(response.status===401){location.assign('/login');throw new Error('Войдите снова.');}
+  if(!response.ok)throw new Error(typeof data.detail==='string'?data.detail:'Не удалось выполнить действие.');
+  return data;
+}
+async function action(button,operation){button.disabled=true;try{await operation();}catch(e){notice(e.message);}finally{button.disabled=false;}}
+document.querySelectorAll('[data-login]').forEach(button=>button.addEventListener('click',()=>action(button,async()=>{await api('/api/demo/login',{identity:button.dataset.login});location.assign('/workspace');})));
+document.querySelector('#logout')?.addEventListener('click',e=>action(e.currentTarget,async()=>{await api('/api/logout',{});location.assign('/login');}));
+let attempt=crypto.randomUUID(),lastPayload='';
+document.querySelector('#create-job')?.addEventListener('submit',async e=>{
+  e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type="submit"]');
+  const body={task_kind:form.elements.task_kind.value,brief:form.elements.brief.value,source_ids:[...form.querySelectorAll('[name="source_ids"]:checked')].map(i=>i.value)};
+  if(JSON.stringify(body)!==lastPayload){attempt=crypto.randomUUID();lastPayload=JSON.stringify(body);}
+  button.disabled=true;const error=document.querySelector('#form-error');error.textContent='';
+  try{const job=await api('/api/jobs',body,{'Idempotency-Key':attempt});location.assign('/jobs/'+encodeURIComponent(job.id));}catch(e){error.textContent=e.message;}finally{button.disabled=false;}
+});
+document.querySelector('#cancel-job')?.addEventListener('click',e=>action(e.currentTarget,async()=>{await api('/api/jobs/'+encodeURIComponent(e.currentTarget.dataset.job)+'/cancel',{});location.reload();}));
+document.querySelector('#copy-result')?.addEventListener('click',e=>action(e.currentTarget,async()=>{await navigator.clipboard.writeText(document.querySelector('#result-text').textContent);notice('Текст скопирован.');}));
+const detail=document.querySelector('[data-job-id]');
+if(detail&&['queued','running'].includes(detail.dataset.jobState)){
+ const timer=setInterval(async()=>{try{const job=await api('/api/jobs/'+encodeURIComponent(detail.dataset.jobId));if(job.status!==detail.dataset.jobState){clearInterval(timer);location.reload();}}catch(e){clearInterval(timer);notice(e.message);}},2000);
+}
+document.querySelectorAll('.limit-form').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{await api('/api/admin/limits',{period_id:form.dataset.period,kind:form.dataset.kind,key:form.dataset.key,limit_usd:form.elements.limit_usd.value});location.reload();});}));
+document.querySelectorAll('.reconcile-form').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{const data=new FormData(form);const body={reference:data.get('reference'),unbilled:data.get('outcome')==='unbilled',provider_request_id:data.get('provider_request_id')||null};for(const key of ['input_tokens','output_tokens','cache_read_tokens','cache_write_tokens'])body[key]=Number(data.get(key));await api('/api/admin/calls/'+encodeURIComponent(form.dataset.call)+'/reconcile',body);location.reload();});}));
+document.querySelectorAll('.resume-job').forEach(button=>button.addEventListener('click',()=>action(button,async()=>{await api('/api/admin/jobs/'+encodeURIComponent(button.dataset.job)+'/resume',{});location.reload();})));
+document.querySelector('#rate-form')?.addEventListener('submit',e=>{e.preventDefault();const form=e.currentTarget;action(form.querySelector('button'),async()=>{const body={id:crypto.randomUUID(),provider:'synthetic',model:'demo-text-v1'};for(const [key,value]of new FormData(form))body[key]=value;await api('/api/admin/rates',body);location.reload();});});

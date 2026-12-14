@@ -78,3 +78,24 @@ Default bounds are three step attempts, twenty API attempts per job and a sixty-
 - Threshold events at 80% of spent plus reserved, overruns, job transitions, usage and reconciliation are stored transactionally. Threshold events are deduplicated per account/period. Outbox delivery and administrator notification UI are not connected yet.
 
 Tests use a synthetic provider and real temporary PostgreSQL, including concurrency, idempotency, lease expiry, cancellation, reconciliation, calendar/DST bounds and role isolation. No paid API was called. The gateway is not yet wired into legacy direct-provider calls; those handlers must not be exposed as the new governed service before integration.
+
+## Local web demonstrator
+
+Run from this checkout:
+
+```bash
+.venv/bin/python -m pip install -r requirements-dev.lock
+.venv/bin/python -m web.demo
+```
+
+Open <http://127.0.0.1:8765>. Choose one of the synthetic employee, partner or administrator profiles. The browser workspace supports creating a job with scoped source selection, status/result/cancellation, personal/organization budget views, administrator limits/tariff versions and explicit billing reconciliation/resumption. The UI uses server-rendered Jinja templates and local CSS/JavaScript with no external assets or frontend build.
+
+The launcher requires PostgreSQL server tools (`IDECO_PG_BIN` can select their bin directory). It provisions **only** its own private cluster/database, seeds synthetic identities/documents/pricing, and binds HTTP to `127.0.0.1`. PostgreSQL listens on a private Unix socket with TCP disabled. It does not read the legacy bot configuration, provider keys or existing DSNs; the dedicated CLI clears inherited libpq defaults. Persistent demo state is stored in `.local-web/` **beside** the repository, outside the Git checkout. On shutdown it stops its PostgreSQL process and retains data; relaunching preserves jobs, settled usage, results and sessions. It refuses to use an unmarked existing directory or an already-running cluster. Stop with Ctrl+C. There is no system service or autostart.
+
+The synthetic worker exercises the real PostgreSQL queue/ledger and privately saves a clearly marked, unreviewed **test** result. It echoes the brief and selected source titles, without model inference. Demo token counts and rates are synthetic. Saved result delivery rechecks current owner membership, source ACLs and original source version/hash; reclassification blocks delivery. It is not a publication API or a substitute for the supplied agents.
+
+`003_local_web.sql` adds server-side sessions and immutable demo result snapshots with forced RLS. The application role cannot read either table. Session cookies contain an opaque high-entropy identifier; only its hash is stored for lookup. Cookies are HttpOnly/SameSite Strict with a one-hour server expiry and server-side logout/revocation. HTTP cookies intentionally lack Secure **only for this loopback HTTP demonstration**. Mutations require the exact configured Origin, JSON and a synchronizer CSRF token (login uses exact Origin). Host and actual client address are checked; proxy identity headers are not trusted. Requests are bounded to 64 KiB, user text is HTML-escaped, and protected responses use no-store/CSP. API responses omit worker/dispatch tokens. The app factory defaults to refusing startup; enabling this demo requires explicit local configuration and an isolated `ideco_demo_` database (`ideco_test_` is reserved for tests).
+
+Main API routes: `/api/session`, `/api/sources`, `/api/jobs`, `/api/jobs/{id}`, `/api/jobs/{id}/cancel`, `/api/jobs/{id}/result`, `/api/budget`; administrator-only routes under `/api/admin` handle limits, tariff registration, reconciliation and separate job resume. Session identity, organization and role are always resolved on the server. Creation accepts only task kind, brief and source IDs, plus an `Idempotency-Key` header. The list shows the latest fifty own jobs. No worker credential/lease endpoints are exposed.
+
+This executable is a **local demonstrator**, not production authentication. It deliberately permits switching synthetic profiles on the same computer. Do not tunnel it, expose it through a proxy or point it at real data. Production requires SSO/partner identity integration, HTTPS cookies, edge/rate controls, real worker/provider integration and review/publication gates. File uploads, notifications and real agents remain unimplemented.

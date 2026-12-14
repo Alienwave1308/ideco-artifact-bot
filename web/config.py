@@ -1,0 +1,39 @@
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+from uuid import UUID
+
+
+@dataclass(frozen=True)
+class DemoIdentity:
+    key: str
+    label: str
+    user_id: UUID
+    organization_id: UUID
+
+
+@dataclass(frozen=True)
+class WebConfig:
+    allow_demo: bool = False
+    origin: str = "http://127.0.0.1:8765"
+    identities: tuple[DemoIdentity, ...] = ()
+    worker_enabled: bool = False
+    rate_id: UUID | None = None
+
+    def validate(self):
+        url = urlsplit(self.origin)
+        if (
+            not self.allow_demo
+            or url.scheme != "http"
+            or url.hostname not in {"127.0.0.1", "localhost"}
+            or url.username
+            or url.password
+            or url.path
+            or url.query
+            or url.fragment
+            or not self.identities
+            or len({i.key for i in self.identities}) != len(self.identities)
+            or (self.worker_enabled and self.rate_id is None)
+        ):
+            raise ValueError(
+                "Explicit loopback demo configuration required; production authentication is unavailable"
+            )

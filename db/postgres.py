@@ -53,9 +53,9 @@ def _validate_role(connection: psycopg.Connection, role: str = "ideco_app") -> N
         WHERE n.nspname='ideco' AND c.relkind='r' AND c.relname IN
         ('organizations','users','memberships','materials','source_versions','document_contents','reviews',
          'jobs','job_steps','budget_periods','budget_accounts','rate_cards','budget_reservations',
-         'reservation_accounts','provider_usage','provider_outputs','outbox_events')"""
+         'reservation_accounts','provider_usage','provider_outputs','outbox_events','web_sessions','demo_results')"""
     ).fetchone()
-    if guard["n"] != 17 or guard["guarded"] is not True:
+    if guard["n"] != 19 or guard["guarded"] is not True:
         raise UnsafeDatabaseRole(
             "Runtime requires enabled and forced RLS on all protected tables"
         )
