@@ -1,0 +1,19 @@
+# Allowlist: never send the checkout's secrets, private briefs or .venv to Docker.
+**
+!core/
+!core/**
+!agents/
+!agents/**
+!branding/
+!branding/**
+!web/
+!web/static/
+!web/static/brand/
+!web/static/brand/**
+!deploy/
+!deploy/renderer/
+!deploy/renderer/Dockerfile
+!deploy/renderer/entrypoint.py
+!deploy/renderer/requirements.lock
+**/__pycache__/
+**/*.pyc
