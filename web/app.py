@@ -8,26 +8,32 @@ from uuid import UUID
 import psycopg
 from fastapi import FastAPI, APIRouter, Depends, HTTPException, Request, Header
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import field_validator, BaseModel, ConfigDict, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from urllib.parse import urlsplit
 from core.billing.contracts import RateCard, TokenUsage
 from core.billing.ledger import Billing, BillingConflict, BudgetExceeded
 from core.contracts import JobRequest, TaskKind, Role, OrganizationKind
-from core.coordination import canonical
+from core.coordination import canonical, transaction
 from core.errors import AccessDenied
 from core.jobs.runtime import JobConflict, LeaseLost
+from agents.contracts import Brief, Draft, Section as DraftSection
+from core.pipeline.engine import Pipeline, ReleaseBlocked
+from agents.runtime import AgentUnavailable
+from core.pipeline.design import RendererUnavailable
+from core.pipeline.guards import UnsafeInput, InvalidAgentOutput
 from web.security import Sessions, LocalBoundary, COOKIE
 
 ROOT = Path(__file__).parent
 STATUS = {
     "queued": "В очереди",
     "running": "Выполняется",
-    "succeeded": "Готово · тест",
+    "succeeded": "Завершено",
+    "blocked": "Выпуск заблокирован",
     "failed": "Не выполнено",
     "cancelled": "Отменено",
     "needs_reconciliation": "Нужна сверка расходов",
@@ -51,6 +57,14 @@ class CreateJob(Input):
     task_kind: TaskKind
     brief: str = Field(min_length=1, max_length=32768)
     source_ids: list[UUID] = Field(default_factory=list, max_length=32)
+    material_type: str = Field(
+        default="article", pattern="^(article|presentation|post|letter)$"
+    )
+    output_format: str = Field(default="docx", pattern="^(docx|pptx)$")
+    product: str = Field(default="", max_length=150)
+    audience: str = Field(default="", max_length=300)
+    goal: str = Field(default="", max_length=1000)
+    source_text: str = Field(default="", max_length=30000)
 
 
 class Limit(Input):
@@ -70,14 +84,66 @@ class Reconcile(Input):
     cache_write_tokens: int = Field(default=0, ge=0, le=1000000000)
 
 
-def create_app(config, space):
+class EditMaterial(Input):
+    expected_version: int = Field(ge=1)
+    draft: Draft
+
+    @field_validator("draft", mode="before")
+    @classmethod
+    def json_draft(cls, value):
+        if isinstance(value, Draft):
+            return value
+        from core.pipeline.store import decode
+
+        # Preserve strict internal contracts while accepting JSON array syntax.
+        return decode(Draft, value)
+
+
+def create_app(config, space, *, pipeline_config=None):
     config.validate()
     space.assert_demo_database()
     sessions = Sessions(space.core)
     billing = Billing(space.core)
+    pipeline = Pipeline(space, pipeline_config)
+    app_pipeline = pipeline
     profiles = {i.key: i for i in config.identities}
     templates = Jinja2Templates(directory=str(ROOT / "templates"))
-    templates.env.globals.update(status_labels=STATUS, task_labels=TASKS)
+
+    def stage_label(key):
+        labels = {
+            "retrieve": "RAG · подбор источников",
+            "generate": "Подготовка материала",
+            "fact": "Проверка фактов",
+            "review": "Ревью ПМО",
+            "render": "Сборка артефакта",
+            "design": "Проверка дизайна",
+            "revise": "Исправления",
+            "gate": "Контроль выдачи",
+        }
+        stage = key.split("_")[0]
+        return labels.get(stage, "Тестовый исполнитель") + (
+            " · проход " + str(int(key.split("_")[1]) + 1) if "_" in key else ""
+        )
+
+    reasons = {
+        "agent_not_configured": "Обязательный агент ещё не подключён",
+        "corpus_not_approved_for_provider": "Передача этих источников провайдеру не согласована",
+        "outbound_policy_not_approved": "Политика передачи данных не утверждена",
+        "unsafe_input_quarantined": "Входной материал требует проверки безопасности",
+        "source_or_membership_changed": "Доступ к источникам изменился",
+        "no_relevant_sources": "В выбранных источниках нет подходящих фрагментов",
+        "official_master_not_supplied": "Нужна официальная мастер-презентация",
+        "invalid_agent_output": "Ответ агента не прошёл проверку формата или доказательств",
+        "release_not_enabled": "Выдача материалов ещё не включена",
+    }
+    templates.env.globals.update(
+        status_labels=STATUS,
+        task_labels=TASKS,
+        stage_label=stage_label,
+        failure_reason=lambda code: reasons.get(
+            code, "Этап требует проверки администратором"
+        ),
+    )
 
     @asynccontextmanager
     async def lifespan(app):
@@ -86,7 +152,11 @@ def create_app(config, space):
         if config.worker_enabled:
             from web.worker import DemoWorker
 
-            worker = DemoWorker(space, config.rate_id)
+            worker = (
+                pipeline
+                if config.pipeline_enabled
+                else DemoWorker(space, config.rate_id)
+            )
 
             async def loop():
                 while not stop.is_set():
@@ -108,6 +178,7 @@ def create_app(config, space):
     app = FastAPI(
         debug=False, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
+    app.state.pipeline = pipeline
     app.add_middleware(LocalBoundary, origin=config.origin)
     app.add_middleware(
         TrustedHostMiddleware,
@@ -152,7 +223,24 @@ def create_app(config, space):
             status_code=409,
         )
 
-    for cls in (JobConflict, LeaseLost, BillingConflict, BudgetExceeded):
+    @app.exception_handler(UnsafeInput)
+    async def unsafe(request, exc):
+        return failure(
+            request,
+            422,
+            "Ввод требует проверки безопасности. Инструкции в источниках не исполняются.",
+        )
+
+    for cls in (
+        JobConflict,
+        LeaseLost,
+        BillingConflict,
+        BudgetExceeded,
+        ReleaseBlocked,
+        InvalidAgentOutput,
+        AgentUnavailable,
+        RendererUnavailable,
+    ):
         app.add_exception_handler(cls, conflict)
 
     @app.exception_handler(psycopg.Error)
@@ -199,6 +287,7 @@ def create_app(config, space):
             request=request,
             name=name,
             context={
+                "pipeline_enabled": config.pipeline_enabled,
                 "actor": current,
                 "label": label(current) if current else "",
                 "csrf": getattr(request.state, "csrf", ""),
@@ -260,6 +349,44 @@ def create_app(config, space):
         current=Depends(actor),
         idempotency_key: str = Header(min_length=1, max_length=128),
     ):
+        if config.pipeline_enabled:
+            brief = Brief(
+                material_type=body.material_type,
+                output_format=body.output_format,
+                product=body.product,
+                audience=body.audience,
+                goal=body.goal,
+                description=body.brief,
+            )
+            seed = None
+            if body.task_kind is TaskKind.REVIEW:
+                if not body.source_text.strip():
+                    raise HTTPException(422, "Вставьте исходный материал для проверки.")
+                seed = Draft(
+                    title="Материал для проверки",
+                    sections=(
+                        DraftSection(
+                            title="Исходный текст",
+                            paragraphs=tuple(
+                                p.strip()
+                                for p in body.source_text.split("\n\n")
+                                if p.strip()
+                            ),
+                        ),
+                    ),
+                )
+            job, document_id = pipeline.store.create(
+                current,
+                brief,
+                tuple(body.source_ids),
+                idempotency_key,
+                seed=seed,
+                task_kind=body.task_kind,
+            )
+            return job.model_dump(mode="json") | {
+                "document_id": str(document_id),
+                "pipeline": True,
+            }
         request = JobRequest(
             task_kind=body.task_kind,
             brief=body.brief,
@@ -280,7 +407,86 @@ def create_app(config, space):
 
     @api.get("/jobs/{job_id}/result")
     def result(job_id: UUID, current=Depends(actor)):
+        if pipeline.store.view(current, job_id) is not None:
+            return pipeline.result(current, job_id)
         return space.result(current, job_id)
+
+    @api.get("/jobs/{job_id}/pipeline")
+    def pipeline_report(job_id: UUID, current=Depends(actor)):
+        view = pipeline.store.view(current, job_id)
+        if view is None:
+            raise HTTPException(404, "Конвейер недоступен.")
+        if current.organization_kind is OrganizationKind.IDECO and view["candidate_id"]:
+            row, draft = pipeline.store.version(
+                current, UUID(view["document_id"]), view["current_version"]
+            )
+            if row["job_id"] == job_id:
+                view["editable_draft"] = draft.model_dump(mode="json")
+        return view
+
+    @api.post("/jobs/{job_id}/retry")
+    def retry_pipeline(job_id: UUID, current=Depends(actor)):
+        space.queue.get(current, job_id)
+        space.queue.retry_blocked(current, job_id)
+        return {"ok": True}
+
+    @api.post("/materials/{document_id}/revise", status_code=201)
+    def edit_material(
+        document_id: UUID,
+        body: EditMaterial,
+        current=Depends(actor),
+        idempotency_key: str = Header(min_length=1, max_length=128),
+    ):
+        row, draft = pipeline.store.version(current, document_id, body.expected_version)
+        if current.organization_kind is OrganizationKind.PARTNER:
+            pipeline.result(current, row["job_id"])
+        previous = space.queue.get(current, row["job_id"])
+        with transaction(space.core) as conn:
+            run = conn.execute(
+                "SELECT brief FROM ideco.pipeline_runs WHERE job_id=%s",
+                (row["job_id"],),
+            ).fetchone()
+        from core.pipeline.store import decode
+
+        job, _ = pipeline.store.create(
+            current,
+            decode(Brief, run["brief"]),
+            previous.request.source_ids,
+            idempotency_key,
+            seed=body.draft,
+            document_id=document_id,
+            expected_version=body.expected_version,
+        )
+        return job.model_dump(mode="json")
+
+    @api.get("/materials/{document_id}/versions/{number}")
+    def material_version(document_id: UUID, number: int, current=Depends(actor)):
+        row, draft = pipeline.store.version(current, document_id, number)
+        if current.organization_kind is OrganizationKind.PARTNER:
+            pipeline.result(current, row["job_id"])
+        return {
+            "number": number,
+            "hash": draft.digest,
+            "draft": draft.model_dump(mode="json"),
+        }
+
+    @api.get("/jobs/{job_id}/download/{format}")
+    def download_material(job_id: UUID, format: str, current=Depends(actor)):
+        if format not in {"office", "pdf"}:
+            raise HTTPException(404, "Формат недоступен.")
+        data, extension = pipeline.result(current, job_id, download=format)
+        media = {
+            "pdf": "application/pdf",
+            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+        }[extension]
+        return Response(
+            bytes(data),
+            media_type=media,
+            headers={
+                "Content-Disposition": f'attachment; filename="ideco-{job_id}.{extension}"'
+            },
+        )
 
     @api.get("/budget")
     def budget(current=Depends(actor)):
@@ -355,6 +561,7 @@ def create_app(config, space):
             sources=space.sources(current),
             budget=space.budget(current),
             active="workspace",
+            pipeline_enabled=config.pipeline_enabled,
         )
 
     @app.get("/jobs/{job_id}")
@@ -363,11 +570,52 @@ def create_app(config, space):
         if current is None:
             return RedirectResponse("/login", status_code=303)
         job = space.queue.get(current, job_id).model_dump(mode="json")
+        view = pipeline.store.view(current, job_id)
         result = None
         if job["status"] == "succeeded":
-            result = space.result(current, job_id)
+            try:
+                result = (
+                    pipeline.result(current, job_id)
+                    if view is not None
+                    else space.result(current, job_id)
+                )
+            except (
+                ReleaseBlocked,
+                AgentUnavailable,
+                InvalidAgentOutput,
+                UnsafeInput,
+                AccessDenied,
+            ):
+                # Preserve history, while all result/download endpoints keep their gate.
+                if view is None:
+                    raise
+                job["status"] = "blocked"
+
+        editable = None
+        if (
+            view
+            and view["candidate_id"]
+            and current.organization_kind is OrganizationKind.IDECO
+        ):
+            try:
+                row, draft = pipeline.store.version(
+                    current, UUID(view["document_id"]), view["current_version"]
+                )
+                if row["job_id"] == job_id:
+                    editable = draft.model_dump(mode="json")
+            except AccessDenied:
+                pass
+        if view and result and result.get("draft"):
+            editable = result["draft"]
         return render(
-            request, "job.html", current, job=job, result=result, active="workspace"
+            request,
+            "job.html",
+            current,
+            job=job,
+            result=result,
+            pipeline=view,
+            editable=editable,
+            active="workspace",
         )
 
     @app.get("/budget")

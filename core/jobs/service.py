@@ -1,3 +1,4 @@
+from contextlib import nullcontext
 from hashlib import sha256
 import re
 from uuid import uuid4
@@ -67,6 +68,8 @@ class JobQueue:
         max_attempts=3,
         max_api_calls=20,
         budget_category=None,
+        _connection=None,
+        _fingerprint_extra=None,
     ):
         if (
             not isinstance(request, JobRequest)
@@ -91,18 +94,19 @@ class JobQueue:
         if category not in {"ideco", "partner", "reserve"}:
             raise ValueError("Invalid budget category")
         payload = request.model_dump(mode="json")
-        fingerprint = sha256(
-            canonical(
-                {
-                    "request": payload,
-                    "steps": steps,
-                    "max_attempts": max_attempts,
-                    "max_api_calls": max_api_calls,
-                    "budget_category": category,
-                }
-            ).encode()
-        ).hexdigest()
-        with transaction(self.db) as conn:
+        identity = {
+            "request": payload,
+            "steps": steps,
+            "max_attempts": max_attempts,
+            "max_api_calls": max_api_calls,
+            "budget_category": category,
+        }
+        if _fingerprint_extra is not None:
+            identity["extension"] = _fingerprint_extra
+        fingerprint = sha256(canonical(identity).encode()).hexdigest()
+        with (
+            transaction(self.db) if _connection is None else nullcontext(_connection)
+        ) as conn:
             require_actor(conn, actor, admin=category != actor.organization_kind.value)
             job_id = uuid4()
             row = conn.execute(
@@ -279,7 +283,7 @@ class JobQueue:
         )
         conn.execute(
             """UPDATE ideco.job_steps SET status=%s,worker_id=NULL,lease_token=NULL,lease_until=NULL
-            WHERE job_id=%s AND status IN ('queued','running','needs_reconciliation')""",
+            WHERE job_id=%s AND status IN ('queued','running','needs_reconciliation','blocked')""",
             (status, job["id"]),
         )
         event(conn, job["id"], "job_" + status, f"cancel:{job['id']}")
@@ -364,3 +368,55 @@ class JobQueue:
     def _seconds(seconds):
         if type(seconds) is not int or not 1 <= seconds <= 3600:
             raise ValueError("Lease duration must be 1..3600 seconds")
+
+    def block(self, lease, code):
+        if not re.fullmatch(r"[a-z0-9_]{1,64}", code):
+            raise ValueError("Safe error code required")
+        with transaction(self.db) as conn:
+            job, step = lock_lease(conn, lease)
+            if has_open_calls(conn, job["id"]):
+                raise JobConflict("Unresolved calls require reconciliation")
+            _clear_step(conn, step["id"], "blocked", code)
+            conn.execute(
+                "UPDATE ideco.jobs SET status='blocked',updated_at=clock_timestamp() WHERE id=%s",
+                (job["id"],),
+            )
+            event(
+                conn,
+                job["id"],
+                "job_blocked",
+                f"blocked:{step['id']}:{step['attempts']}",
+                {"code": code},
+            )
+
+    def retry_blocked(self, actor, job_id):
+        with transaction(self.db) as conn:
+            require_actor(conn, actor)
+            job = lock_job(conn, job_id)
+            if (job["user_id"], job["organization_id"], job["authz_version"]) != (
+                actor.user_id,
+                actor.organization_id,
+                actor.authz_version,
+            ):
+                raise AccessDenied()
+            if (
+                job["status"] != "blocked"
+                or job["cancel_requested"]
+                or has_open_calls(conn, job_id)
+            ):
+                raise JobConflict("Job cannot be resumed")
+            exhausted = conn.execute(
+                "SELECT 1 FROM ideco.job_steps WHERE job_id=%s AND status='blocked' AND attempts>=10",
+                (job_id,),
+            ).fetchone()
+            if exhausted:
+                raise JobConflict("Resume limit reached; create a new job")
+            conn.execute(
+                "UPDATE ideco.job_steps SET status='queued',error_code=NULL WHERE job_id=%s AND status='blocked'",
+                (job_id,),
+            )
+            conn.execute(
+                "UPDATE ideco.jobs SET status='queued',updated_at=clock_timestamp() WHERE id=%s",
+                (job_id,),
+            )
+            event(conn, job_id, "job_queued", f"resume_blocked:{uuid4()}")

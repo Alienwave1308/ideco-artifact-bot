@@ -16,6 +16,7 @@ class WebConfig:
     allow_demo: bool = False
     origin: str = "http://127.0.0.1:8765"
     identities: tuple[DemoIdentity, ...] = ()
+    pipeline_enabled: bool = False
     worker_enabled: bool = False
     rate_id: UUID | None = None
 
@@ -32,7 +33,11 @@ class WebConfig:
             or url.fragment
             or not self.identities
             or len({i.key for i in self.identities}) != len(self.identities)
-            or (self.worker_enabled and self.rate_id is None)
+            or (
+                self.worker_enabled
+                and not self.pipeline_enabled
+                and self.rate_id is None
+            )
         ):
             raise ValueError(
                 "Explicit loopback demo configuration required; production authentication is unavailable"

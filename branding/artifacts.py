@@ -50,7 +50,7 @@ def _hex(name):
     return PROFILE["colors"][name].lstrip("#")
 
 
-def build_docx(title, sections, *, kind="report", template_path=None):
+def build_docx(title, sections, *, kind="report", template_path=None, draft=True):
     sections = _content(title, sections)
     if kind not in {"report", "letter"}:
         raise ValueError("Unsupported document kind")
@@ -131,9 +131,10 @@ def build_docx(title, sections, *, kind="report", template_path=None):
     first.alignment = (
         WD_ALIGN_PARAGRAPH.CENTER if kind == "letter" else WD_ALIGN_PARAGRAPH.LEFT
     )
-    doc.add_paragraph(
-        "Черновик · оформление Ideco. Содержание не прошло фактчекинг и ревью."
-    )
+    if draft:
+        doc.add_paragraph(
+            "Черновик · оформление Ideco. Содержание не прошло фактчекинг и ревью."
+        )
     for section in sections:
         doc.add_heading(section.title, level=1)
         for paragraph in section.paragraphs:
@@ -198,7 +199,7 @@ def _wrap_text(text, size, *, bold=False):
     return lines or [""]
 
 
-def _slide(deck, title):
+def _slide(deck, title, *, draft=True):
     slide = deck.slides.add_slide(deck.slide_layouts[6])
     slide.shapes.add_picture(
         str(ASSETS / "ideco-logo-orange.png"),
@@ -208,7 +209,7 @@ def _slide(deck, title):
     )
     _textbox(
         slide,
-        "Черновик · оформление Ideco",
+        "Черновик · оформление Ideco" if draft else "ideco.ru",
         0.75,
         7.0,
         10,
@@ -235,22 +236,23 @@ def _slide(deck, title):
     return slide
 
 
-def build_pptx(title, sections):
+def build_pptx(title, sections, *, draft=True):
     sections = _content(title, sections)
     deck = Presentation()
     deck.slide_width = Inches(13.333333)
     deck.slide_height = Inches(7.5)
-    cover = _slide(deck, title)
-    _textbox(
-        cover,
-        "Пример применения фирменного стиля.\nСодержание не прошло фактчекинг и ревью.",
-        0.75,
-        3.2,
-        11.8,
-        1.2,
-        size=20,
-        color="purple",
-    )
+    cover = _slide(deck, title, draft=draft)
+    if draft:
+        _textbox(
+            cover,
+            "Пример применения фирменного стиля.\nСодержание не прошло фактчекинг и ревью.",
+            0.75,
+            3.2,
+            11.8,
+            1.2,
+            size=20,
+            color="purple",
+        )
     for section in sections:
         lines = []
         for paragraph in section.paragraphs:
@@ -258,7 +260,7 @@ def build_pptx(title, sections):
             lines.append("")
         for start in range(0, len(lines), 10):
             heading = section.title if start == 0 else section.title + " · продолжение"
-            slide = _slide(deck, heading)
+            slide = _slide(deck, heading, draft=draft)
             _textbox(
                 slide,
                 "\n".join(lines[start : start + 10]),

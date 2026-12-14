@@ -292,14 +292,24 @@ def main():
     root = Path(__file__).resolve().parents[2] / ".local-web"
     try:
         with cluster(root) as space:
+            from core.pipeline.engine import PipelineConfig
+
+            template = (
+                Path(__file__).resolve().parents[2]
+                / "brand/ideco-brand-style/assets/Ideco-blank-pisma.docx"
+            )
             app = create_app(
                 WebConfig(
                     allow_demo=True,
                     identities=IDENTITIES,
                     worker_enabled=True,
+                    pipeline_enabled=True,
                     rate_id=RATE_ID,
                 ),
                 space,
+                pipeline_config=PipelineConfig(
+                    letter_template=template if template.is_file() else None
+                ),
             )
             print("Ideco local demonstrator: http://127.0.0.1:8765", flush=True)
             uvicorn.run(

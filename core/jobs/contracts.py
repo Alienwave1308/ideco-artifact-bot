@@ -6,6 +6,7 @@ from core.contracts import Contract, JobRequest, Principal
 
 
 class JobState(str, Enum):
+    BLOCKED = "blocked"
     QUEUED = "queued"
     RUNNING = "running"
     SUCCEEDED = "succeeded"
