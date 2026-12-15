@@ -24,6 +24,7 @@ from core.pipeline.design import OfficeRenderer, RendererUnavailable, inspect_of
 from core.pipeline.store import PipelineStore, decode
 from core.rag.service import ScopedRetriever
 from core.rag.contracts import Snapshot
+from core.reviews.jira import ReviewPending, ReviewInvalid
 
 
 @dataclass(frozen=True)
@@ -32,6 +33,7 @@ class PipelineConfig:
     renderer: object = field(default_factory=OfficeRenderer)
     release_enabled: bool = False
     letter_template: object = None
+    jira_reviews: object = None
 
 
 class ReleaseBlocked(RuntimeError):
@@ -147,6 +149,8 @@ class Pipeline:
             )
         except ReleaseBlocked as exc:
             self._block(lease, str(exc))
+        except (ReviewPending, ReviewInvalid) as exc:
+            self._block(lease, str(exc))
         except UnsafeInput:
             self._block(lease, "unsafe_input_quarantined")
         except AccessDenied:
@@ -230,6 +234,13 @@ class Pipeline:
             return
         row, draft = self.store.candidate(run)
         if key == "gate":
+            if run["jira_review"]:
+                artifact = self.store.artifact(row["id"])
+                if artifact is None:
+                    raise ReleaseBlocked("jira_final_artifact_missing")
+                self._jira_reviews().ensure(
+                    lease, "final", bytes(artifact["data"]), bytes(artifact["pdf"])
+                )
             self.validate_candidate(lease.principal, run, row, draft)
             self.store.record(
                 lease,
@@ -254,6 +265,10 @@ class Pipeline:
             passed = validate_review(draft, result)
             self._record_agent(lease, manifest, row["id"], result, passed)
         elif stage == "render":
+            if run["jira_review"]:
+                self._jira_reviews().ensure(
+                    lease, "content", draft.model_dump_json().encode()
+                )
             artifact = self.store.artifact(row["id"])
             if artifact is None:
                 brief = decode(Brief, run["brief"])
@@ -345,6 +360,11 @@ class Pipeline:
             self._commit_version(lease, result, manifest, parent=row["id"])
         else:
             raise InvalidAgentOutput("unknown_stage")
+
+    def _jira_reviews(self):
+        if self.config.jira_reviews is None:
+            raise ReleaseBlocked("jira_review_not_configured")
+        return self.config.jira_reviews
 
     def validate_candidate(self, actor, run, row, draft):
         snapshot = self._fresh(actor, run)
@@ -439,6 +459,14 @@ class Pipeline:
             or not artifact["design"]["passed"]
         ):
             raise ReleaseBlocked("design_or_artifact_not_verified")
+        if run["jira_review"]:
+            try:
+                self._jira_reviews().validate_release(
+                    actor, run["job_id"], row["id"], draft.digest,
+                    bytes(artifact["data"]), bytes(artifact["pdf"]),
+                )
+            except ReviewInvalid as exc:
+                raise ReleaseBlocked(str(exc)) from None
 
     def result(self, actor, job_id, *, download=None):
         job = self.space.queue.get(actor, job_id)

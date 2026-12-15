@@ -2,6 +2,10 @@
 
 This branch contains the next version of the service. It is not a deployed or accepted production release.
 
+## Offline two-phase Jira review
+
+An opt-in, persisted review workflow now requests content review before rendering and final product review of the exact Office/PDF files before delivery. The coordinator handles questions, separate human approval, idempotent submission, waiting without a worker lease, version/hash binding and immutable event history. Migration 007 extends forced RLS; older migrations are unchanged. Only a synthetic transport is provided, and synthetic evidence cannot authorize delivery. Live Jira, service-account permissions, event protocol acceptance, polling daemon, external reviewer usage accounting and revised-file ingestion remain integration work. Existing web/channel creation paths and legacy runtime are not switched. See [jira-review-protocol.md](jira-review-protocol.md) for composition, limits and tests.
+
 ## Foundation
 
 - Channel-independent, validated identity, material, review and usage contracts.

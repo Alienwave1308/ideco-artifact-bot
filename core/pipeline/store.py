@@ -54,8 +54,11 @@ class PipelineStore:
         expected_version=0,
         task_kind=TaskKind.GENERATE,
         input_reference=None,
+        jira_review=False,
         _connection=None,
     ):
+        if type(jira_review) is not bool:
+            raise ValueError("Explicit Jira review selection required")
         if not isinstance(brief, Brief) or (
             seed is not None and not isinstance(seed, Draft)
         ):
@@ -85,6 +88,18 @@ class PipelineStore:
             transaction(self.db) if _connection is None else nullcontext(_connection)
         ) as conn:
             require_actor(conn, actor)
+            if document_id:
+                # Editing cannot remove a review requirement already selected
+                # for this document. Resolve it before computing idempotency.
+                self._document(conn, actor, document_id, lock=True)
+                inherited = conn.execute(
+                    "SELECT EXISTS(SELECT FROM ideco.pipeline_runs WHERE document_id=%s AND jira_review) AS required",
+                    (document_id,),
+                ).fetchone()["required"]
+                jira_review = jira_review or inherited
+            if jira_review:
+                # Preserve published idempotency hashes for the old workflow.
+                extra["jira_review"] = jira_review
             job = self.space.queue.create(
                 actor,
                 JobRequest(
@@ -119,13 +134,14 @@ class PipelineStore:
                     ),
                 )
             conn.execute(
-                "INSERT INTO ideco.pipeline_runs(job_id,document_id,brief,base_version,seed) VALUES (%s,%s,%s,%s,%s)",
+                "INSERT INTO ideco.pipeline_runs(job_id,document_id,brief,base_version,seed,jira_review) VALUES (%s,%s,%s,%s,%s,%s)",
                 (
                     job.id,
                     document_id,
                     Jsonb(brief.model_dump(mode="json")),
                     expected_version,
                     Jsonb(seed.model_dump(mode="json")) if seed else None,
+                    jira_review,
                 ),
             )
             if input_reference is not None:
