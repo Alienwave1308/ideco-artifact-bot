@@ -53,6 +53,7 @@ class PipelineStore:
         document_id=None,
         expected_version=0,
         task_kind=TaskKind.GENERATE,
+        input_reference=None,
     ):
         if not isinstance(brief, Brief) or (
             seed is not None and not isinstance(seed, Draft)
@@ -69,6 +70,16 @@ class PipelineStore:
             "document_id": str(document_id) if document_id else None,
             "expected_version": expected_version,
         }
+        if input_reference is not None:
+            from uuid import UUID
+            import re
+
+            if set(input_reference) != {"upload_id", "sha256"} or not re.fullmatch(
+                "[0-9a-f]{64}", input_reference["sha256"]
+            ):
+                raise ValueError("Bounded upload provenance required")
+            UUID(input_reference["upload_id"])
+            extra["input_reference"] = input_reference
         with transaction(self.db) as conn:
             require_actor(conn, actor)
             job = self.space.queue.create(
@@ -114,6 +125,14 @@ class PipelineStore:
                     Jsonb(seed.model_dump(mode="json")) if seed else None,
                 ),
             )
+            if input_reference is not None:
+                event(
+                    conn,
+                    job.id,
+                    "upload_attached_to_job",
+                    f"job-input:{job.id}",
+                    input_reference,
+                )
             if seed is not None:
                 ident = uuid4()
                 number = expected_version + 1

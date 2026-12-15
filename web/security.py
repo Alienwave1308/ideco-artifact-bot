@@ -112,15 +112,26 @@ class LocalBoundary:
         if scope["method"] not in {"GET", "HEAD", "OPTIONS"}:
             if headers.get(b"origin") != self.origin:
                 return await reject(403, "Недопустимый источник запроса.")
-            if headers.get(b"content-type", "").split(";")[0] != "application/json":
+            is_upload = (
+                scope["method"] == "POST" and scope.get("path") == "/api/uploads"
+            )
+            if (
+                not is_upload
+                and headers.get(b"content-type", "").split(";")[0] != "application/json"
+            ):
                 return await reject(415, "Требуется JSON.")
-        body = b""
+        limit = (
+            5000000
+            if scope["method"] == "POST" and scope.get("path") == "/api/uploads"
+            else 65536
+        )
+        body = bytearray()
         while True:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return
-            body += message.get("body", b"")
-            if len(body) > 65536:
+            body.extend(message.get("body", b""))
+            if len(body) > limit:
                 return await reject(413, "Запрос слишком большой.")
             if not message.get("more_body", False):
                 break
@@ -130,7 +141,7 @@ class LocalBoundary:
             nonlocal delivered
             if not delivered:
                 delivered = True
-                return {"type": "http.request", "body": body, "more_body": False}
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
             return await receive()
 
         async def secure_send(message):

@@ -51,6 +51,8 @@ class Brief(Contract):
     product: str = Field(default="", max_length=150)
     audience: str = Field(default="", max_length=300)
     goal: str = Field(default="", max_length=1000)
+    tone: Literal["neutral", "formal", "concise"] = "neutral"
+    language: Literal["ru", "en"] = "ru"
     description: str = Field(min_length=1, max_length=20000)
 
     @model_validator(mode="after")

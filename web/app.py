@@ -53,6 +53,28 @@ class Login(Input):
     identity: str = Field(min_length=1, max_length=64)
 
 
+from core.files.service import Uploads
+from core.userdata.service import UserData, Preferences, Feedback
+from core.operations import Operations
+
+
+class PreferenceInput(Input):
+    expected_revision: int = Field(ge=0, strict=True)
+    settings: Preferences
+
+
+class ApproveUpload(Input):
+    expected_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    reference: str = Field(min_length=1, max_length=500)
+
+
+class FeedbackInput(Input):
+    rating: str = Field(pattern="^(useful|needs_work)$")
+    category: str = Field(pattern="^(fact|design|style|other)$")
+    comment: str = Field(default="", max_length=2000)
+    version_id: UUID | None = None
+
+
 class CreateJob(Input):
     task_kind: TaskKind
     brief: str = Field(min_length=1, max_length=32768)
@@ -65,6 +87,7 @@ class CreateJob(Input):
     audience: str = Field(default="", max_length=300)
     goal: str = Field(default="", max_length=1000)
     source_text: str = Field(default="", max_length=30000)
+    upload_id: UUID | None = None
 
 
 class Limit(Input):
@@ -161,7 +184,9 @@ def create_app(config, space, *, pipeline_config=None):
             async def loop():
                 while not stop.is_set():
                     try:
+                        await asyncio.to_thread(operations.heartbeat, worker.worker_id)
                         await asyncio.to_thread(worker.run_once)
+                        await asyncio.to_thread(operations.heartbeat, worker.worker_id)
                     except Exception:
                         pass  # Generic unavailable state; never log briefs, DSNs or provider payloads.
                     try:
@@ -178,7 +203,9 @@ def create_app(config, space, *, pipeline_config=None):
     app = FastAPI(
         debug=False, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
+    uploads, userdata, operations = Uploads(space), UserData(space), Operations(space)
     app.state.pipeline = pipeline
+    app.state.operations = operations
     app.add_middleware(LocalBoundary, origin=config.origin)
     app.add_middleware(
         TrustedHostMiddleware,
@@ -324,6 +351,83 @@ def create_app(config, space, *, pipeline_config=None):
 
     api = APIRouter(prefix="/api", dependencies=[Depends(actor)])
 
+    @app.get("/health/live")
+    def live():
+        return {"status": "alive"}
+
+    @app.get("/health/ready")
+    def ready():
+        try:
+            available = operations.ready(worker_required=config.worker_enabled)
+        except Exception:
+            available = False
+        return JSONResponse(
+            {"status": "ready" if available else "not_ready"},
+            status_code=200 if available else 503,
+        )
+
+    @api.get("/preferences")
+    def preferences(current=Depends(actor)):
+        return userdata.preferences(current)
+
+    @api.put("/preferences")
+    def put_preferences(body: PreferenceInput, current=Depends(actor)):
+        return userdata.save_preferences(current, body.settings, body.expected_revision)
+
+    @api.post("/uploads", status_code=201)
+    async def upload(request: Request, current=Depends(actor)):
+        from urllib.parse import unquote
+
+        filename = unquote(
+            request.headers.get("x-filename", ""), encoding="utf-8", errors="strict"
+        )
+        return await asyncio.to_thread(
+            uploads.create,
+            current,
+            filename,
+            request.headers.get("content-type", ""),
+            await request.body(),
+        )
+
+    @api.get("/uploads")
+    def list_uploads(current=Depends(actor)):
+        return {"uploads": uploads.list(current)}
+
+    @api.get("/uploads/{upload_id}")
+    def get_upload(upload_id: UUID, current=Depends(actor)):
+        return uploads.get(current, upload_id)
+
+    @api.post("/admin/uploads/{upload_id}/approve")
+    def approve_upload(upload_id: UUID, body: ApproveUpload, current=Depends(admin)):
+        uploads.approve(current, upload_id, body.expected_hash, body.reference)
+        return {"ok": True}
+
+    @api.get("/jobs/{job_id}/feedback")
+    def get_feedback(job_id: UUID, current=Depends(actor)):
+        return {"feedback": userdata.feedback(current, job_id)}
+
+    @api.post("/jobs/{job_id}/feedback", status_code=201)
+    def save_feedback(
+        job_id: UUID,
+        body: FeedbackInput,
+        current=Depends(actor),
+        idempotency_key: str = Header(min_length=1, max_length=128),
+    ):
+        from core.pipeline.store import decode
+
+        return {
+            "id": userdata.save_feedback(
+                current,
+                job_id,
+                decode(Feedback, body.model_dump(mode="json")),
+                idempotency_key,
+            )
+        }
+
+    @api.get("/admin/operations")
+    def get_operations(current=Depends(admin)):
+        return operations.snapshot(current)
+
     @api.get("/session")
     def session_info(request: Request, current=Depends(actor)):
         return identity_view(current, request.state.csrf)
@@ -350,16 +454,45 @@ def create_app(config, space, *, pipeline_config=None):
         idempotency_key: str = Header(min_length=1, max_length=128),
     ):
         if config.pipeline_enabled:
+            prefs = userdata.preferences(current)["settings"]
             brief = Brief(
                 material_type=body.material_type,
-                output_format=body.output_format,
+                output_format=(
+                    body.output_format
+                    if "output_format" in body.model_fields_set
+                    else prefs["output_format"]
+                ),
                 product=body.product,
-                audience=body.audience,
+                audience=body.audience or prefs["audience"],
+                tone=prefs["tone"],
+                language=prefs["language"],
                 goal=body.goal,
                 description=body.brief,
             )
             seed = None
-            if body.task_kind is TaskKind.REVIEW:
+            input_reference = None
+            if body.upload_id:
+                if body.task_kind is not TaskKind.REVIEW or body.source_text.strip():
+                    raise HTTPException(
+                        422, "Выберите либо файл для проверки, либо исходный текст."
+                    )
+                text, upload_hash = uploads.for_processing(current, body.upload_id)
+                input_reference = {
+                    "upload_id": str(body.upload_id),
+                    "sha256": upload_hash,
+                }
+                seed = Draft(
+                    title="Материал из файла",
+                    sections=(
+                        DraftSection(
+                            title="Исходный текст",
+                            paragraphs=tuple(
+                                text[i : i + 4000] for i in range(0, len(text), 4000)
+                            ),
+                        ),
+                    ),
+                )
+            if body.task_kind is TaskKind.REVIEW and seed is None:
                 if not body.source_text.strip():
                     raise HTTPException(422, "Вставьте исходный материал для проверки.")
                 seed = Draft(
@@ -382,11 +515,14 @@ def create_app(config, space, *, pipeline_config=None):
                 idempotency_key,
                 seed=seed,
                 task_kind=body.task_kind,
+                input_reference=input_reference,
             )
             return job.model_dump(mode="json") | {
                 "document_id": str(document_id),
                 "pipeline": True,
             }
+        if body.upload_id:
+            raise HTTPException(409, "Файл обрабатывается только новым конвейером.")
         request = JobRequest(
             task_kind=body.task_kind,
             brief=body.brief,
@@ -562,6 +698,8 @@ def create_app(config, space, *, pipeline_config=None):
             budget=space.budget(current),
             active="workspace",
             pipeline_enabled=config.pipeline_enabled,
+            uploads=uploads.list(current),
+            preferences=userdata.preferences(current)["settings"],
         )
 
     @app.get("/jobs/{job_id}")
@@ -615,7 +753,34 @@ def create_app(config, space, *, pipeline_config=None):
             result=result,
             pipeline=view,
             editable=editable,
+            feedback=userdata.feedback(current, job_id),
             active="workspace",
+        )
+
+    @app.get("/uploads")
+    def upload_page(request: Request):
+        current = page_actor(request)
+        if current is None:
+            return RedirectResponse("/login", status_code=303)
+        return render(
+            request,
+            "uploads.html",
+            current,
+            uploads=uploads.list(current),
+            active="uploads",
+        )
+
+    @app.get("/preferences")
+    def preference_page(request: Request):
+        current = page_actor(request)
+        if current is None:
+            return RedirectResponse("/login", status_code=303)
+        return render(
+            request,
+            "preferences.html",
+            current,
+            preferences=userdata.preferences(current),
+            active="preferences",
         )
 
     @app.get("/budget")
@@ -639,7 +804,12 @@ def create_app(config, space, *, pipeline_config=None):
         if Role.ADMIN not in current.roles:
             raise HTTPException(403, "Нужны права администратора.")
         return render(
-            request, "admin.html", current, data=space.admin(current), active="admin"
+            request,
+            "admin.html",
+            current,
+            data=space.admin(current),
+            operations=operations.snapshot(current),
+            active="admin",
         )
 
     return app

@@ -17,6 +17,7 @@ def test_migrations_are_idempotent_and_record_checksums(pg_database):
             "002_budget_jobs.sql",
             "003_local_web.sql",
             "004_material_pipeline.sql",
+            "005_uploads_userdata_operations.sql",
         ]
         assert apply_migrations(conn) == []
         row = conn.execute(
@@ -42,7 +43,7 @@ def test_failed_migration_rolls_back_ddl_and_version_record(pg_database, tmp_pat
     with psycopg.connect(admin, autocommit=True) as conn:
         bootstrap_roles(conn)
         apply_migrations(conn)
-        (tmp_path / "005_broken.sql").write_text(
+        (tmp_path / "006_broken.sql").write_text(
             "CREATE TABLE ideco.must_not_survive(id int); SELECT 1/0;"
         )
         with pytest.raises(psycopg.errors.DivisionByZero):
@@ -53,7 +54,7 @@ def test_failed_migration_rolls_back_ddl_and_version_record(pg_database, tmp_pat
         )
         assert (
             conn.execute("SELECT count(*) FROM ideco.schema_migrations").fetchone()[0]
-            == 4
+            == 5
         )
 
 
@@ -97,6 +98,7 @@ def test_upgrade_from_published_first_migration_preserves_existing_data(
             "002_budget_jobs.sql",
             "003_local_web.sql",
             "004_material_pipeline.sql",
+            "005_uploads_userdata_operations.sql",
         ]
         assert (
             conn.execute("SELECT id FROM ideco.users WHERE id=%s", (user,)).fetchone()[
