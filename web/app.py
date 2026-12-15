@@ -58,6 +58,37 @@ from core.userdata.service import UserData, Preferences, Feedback
 from core.operations import Operations
 
 
+from integrations.channels.identity import Links
+from core.methodology import Methodology, Proposal
+
+
+class LinkInput(Input):
+    channel: str = Field(pattern="^(telegram|max)$")
+    expected_external_user_id: int = Field(gt=0, le=9223372036854775807, strict=True)
+
+
+class UnlinkInput(Input):
+    channel: str = Field(pattern="^(telegram|max)$")
+
+
+class MethodProposalInput(Input):
+    stage: str = Field(pattern="^(generate|cobrand|fact|review|revise)$")
+    version: str = Field(min_length=1, max_length=64)
+    instructions: str = Field(min_length=1, max_length=20000)
+    parent_id: UUID | None = None
+
+
+class MethodApprovalInput(Input):
+    expected_hash: str = Field(pattern="^[0-9a-f]{64}$")
+    approval_ref: str = Field(min_length=1, max_length=1000)
+    evaluation_ref: str = Field(min_length=1, max_length=1000)
+
+
+class MethodActivationInput(Input):
+    expected_current: UUID | None = None
+    reference: str = Field(min_length=1, max_length=1000)
+
+
 class PreferenceInput(Input):
     expected_revision: int = Field(ge=0, strict=True)
     settings: Preferences
@@ -204,6 +235,8 @@ def create_app(config, space, *, pipeline_config=None):
         debug=False, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
     )
     uploads, userdata, operations = Uploads(space), UserData(space), Operations(space)
+    links = Links(space, dict(config.channel_bots))
+    methodology = Methodology(space)
     app.state.pipeline = pipeline
     app.state.operations = operations
     app.add_middleware(LocalBoundary, origin=config.origin)
@@ -427,6 +460,46 @@ def create_app(config, space, *, pipeline_config=None):
     @api.get("/admin/operations")
     def get_operations(current=Depends(admin)):
         return operations.snapshot(current)
+
+    @api.post("/channels/challenge", status_code=201)
+    def create_challenge(body: LinkInput, current=Depends(actor)):
+        return links.challenge(current, body.channel, body.expected_external_user_id)
+
+    @api.post("/channels/unlink")
+    def unlink_channel(body: UnlinkInput, current=Depends(actor)):
+        links.unlink(current, body.channel)
+        return {"ok": True}
+
+    @api.get("/methodology")
+    def methods(current=Depends(actor)):
+        return {"versions": methodology.list(current)}
+
+    @api.get("/methodology/{ident}")
+    def method(ident: UUID, current=Depends(actor)):
+        return methodology.get(current, ident)
+
+    @api.post("/methodology", status_code=201)
+    def propose_method(body: MethodProposalInput, current=Depends(actor)):
+        from core.pipeline.store import decode
+
+        return methodology.propose(
+            current, decode(Proposal, body.model_dump(mode="json"))
+        )
+
+    @api.post("/methodology/{ident}/approve")
+    def approve_method(ident: UUID, body: MethodApprovalInput, current=Depends(actor)):
+        methodology.approve(
+            current, ident, body.expected_hash, body.approval_ref, body.evaluation_ref
+        )
+        return {"ok": True}
+
+    @api.post("/methodology/{ident}/activate")
+    def activate_method(
+        ident: UUID, body: MethodActivationInput, current=Depends(actor)
+    ):
+        return methodology.activate(
+            current, ident, body.expected_current, body.reference
+        )
 
     @api.get("/session")
     def session_info(request: Request, current=Depends(actor)):
@@ -755,6 +828,38 @@ def create_app(config, space, *, pipeline_config=None):
             editable=editable,
             feedback=userdata.feedback(current, job_id),
             active="workspace",
+        )
+
+    @app.get("/channels")
+    def channels_page(request: Request):
+        current = page_actor(request)
+        if current is None:
+            return RedirectResponse("/login", status_code=303)
+        with space.app.session(current) as conn:
+            rows = conn.execute(
+                "SELECT channel,bot_id,external_user_id,active FROM ideco.channel_links ORDER BY channel,bot_id"
+            ).fetchall()
+        return render(
+            request,
+            "channels.html",
+            current,
+            bots=links.bots,
+            links=rows,
+            active="channels",
+        )
+
+    @app.get("/methodology")
+    def methodology_page(request: Request):
+        current = page_actor(request)
+        if current is None:
+            return RedirectResponse("/login", status_code=303)
+        return render(
+            request,
+            "methodology.html",
+            current,
+            versions=methodology.list(current),
+            active="methodology",
+            method_owner=Role.METHODOLOGY_OWNER in current.roles,
         )
 
     @app.get("/uploads")

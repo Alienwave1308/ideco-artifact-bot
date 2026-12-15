@@ -1,0 +1,16 @@
+{
+  "mode": "prepared_only",
+  "enabled": false,
+  "core_dsn_secret_ref": null,
+  "app_dsn_secret_ref": null,
+  "telegram": {"expected_bot_id": null, "token_secret_ref": null},
+  "max": {
+    "expected_bot_id": null,
+    "token_secret_ref": null,
+    "webhook_secret_ref": null,
+    "api_origin": "https://platform-api2.max.ru",
+    "approved_upload_hosts": []
+  },
+  "outline": {"origin": null, "token_secret_ref": null, "namespace": null, "collection_ids": []},
+  "activation": "Operator supplies missing values, verifies identities/contracts and performs staging acceptance; no automatic loader or deployment."
+}

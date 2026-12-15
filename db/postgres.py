@@ -54,9 +54,9 @@ def _validate_role(connection: psycopg.Connection, role: str = "ideco_app") -> N
         ('organizations','users','memberships','materials','source_versions','document_contents','reviews',
          'jobs','job_steps','budget_periods','budget_accounts','rate_cards','budget_reservations',
          'reservation_accounts','provider_usage','provider_outputs','outbox_events','web_sessions','demo_results',
-         'pipeline_documents','pipeline_runs','pipeline_versions','pipeline_stages','pipeline_artifacts','user_uploads','user_preferences','user_feedback','legacy_imports','worker_heartbeats')"""
+         'pipeline_documents','pipeline_runs','pipeline_versions','pipeline_stages','pipeline_artifacts','user_uploads','user_preferences','user_feedback','legacy_imports','worker_heartbeats','channel_challenges','channel_links','channel_requests','methodology_versions','methodology_heads','outline_snapshots')"""
     ).fetchone()
-    if guard["n"] != 29 or guard["guarded"] is not True:
+    if guard["n"] != 35 or guard["guarded"] is not True:
         raise UnsafeDatabaseRole(
             "Runtime requires enabled and forced RLS on all protected tables"
         )

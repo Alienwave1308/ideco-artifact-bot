@@ -19,8 +19,14 @@ class WebConfig:
     pipeline_enabled: bool = False
     worker_enabled: bool = False
     rate_id: UUID | None = None
+    channel_bots: tuple[tuple[str, int], ...] = ()
 
     def validate(self):
+        if len(dict(self.channel_bots)) != len(self.channel_bots) or any(
+            channel not in {"telegram", "max"} or type(ident) is not int or ident <= 0
+            for channel, ident in self.channel_bots
+        ):
+            raise ValueError("Explicit non-secret channel bot registry required")
         url = urlsplit(self.origin)
         if (
             not self.allow_demo

@@ -54,6 +54,7 @@ class PipelineStore:
         expected_version=0,
         task_kind=TaskKind.GENERATE,
         input_reference=None,
+        _connection=None,
     ):
         if not isinstance(brief, Brief) or (
             seed is not None and not isinstance(seed, Draft)
@@ -80,7 +81,9 @@ class PipelineStore:
                 raise ValueError("Bounded upload provenance required")
             UUID(input_reference["upload_id"])
             extra["input_reference"] = input_reference
-        with transaction(self.db) as conn:
+        with (
+            transaction(self.db) if _connection is None else nullcontext(_connection)
+        ) as conn:
             require_actor(conn, actor)
             job = self.space.queue.create(
                 actor,
