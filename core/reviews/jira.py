@@ -14,7 +14,7 @@ from pydantic import ValidationError
 from core.coordination import transaction, require_actor, event, job_principal
 from core.errors import AccessDenied
 from core.finance import has_open_calls
-from core.jobs.runtime import lock_lease, lock_job
+from core.jobs.runtime import lock_lease, lock_job, LeaseLost
 from core.pipeline.guards import screen, UnsafeInput
 from core.pipeline.store import decode
 from core.rag.contracts import Snapshot
@@ -69,6 +69,39 @@ class JiraReviews:
                 (job_id,),
             ).fetchall()
             return [_view(row) for row in rows]
+
+    def detail(self, actor, review_id):
+        from core.reviews.corrections import owned_review
+        from core.reviews.knowledge import knowledge_for
+        from core.files.service import Uploads
+
+        with transaction(self.space.core) as conn:
+            task, run = owned_review(self, conn, actor, review_id, current=False)
+            records = conn.execute(
+                "SELECT payload FROM ideco.jira_review_events WHERE review_id=%s ORDER BY sequence",
+                (review_id,),
+            ).fetchall()
+            corrections = conn.execute(
+                "SELECT id,upload_id,job_id FROM ideco.jira_corrections WHERE review_id=%s",
+                (review_id,),
+            ).fetchall()
+            version = conn.execute(
+                "SELECT number FROM ideco.pipeline_versions WHERE id=%s", (task["version_id"],)
+            ).fetchone()
+        snapshot = decode(Snapshot, run["snapshot"])
+        ScopedRetriever(knowledge_for(self.space, actor, snapshot.product, snapshot.product_release)).validate(actor, snapshot)
+        files = []
+        for correction in corrections:
+            try:
+                upload = Uploads(self.space).get(actor, correction["upload_id"])
+            except AccessDenied:
+                continue
+            files.append({"id": str(correction["id"]), "upload": {k: v for k, v in upload.items() if k != "text"},
+                          "job_id": str(correction["job_id"]) if correction["job_id"] else None})
+        return _view(task) | {"events": [r["payload"] for r in records], "corrections": files,
+                              "version_number": version["number"],
+                              "product": run["brief"].get("product", ""),
+                              "product_release": run["brief"].get("product_release", "")}
 
     def ensure(self, lease, phase, data, pdf=None):
         if len(data) > 10000000 or (pdf is not None and len(pdf) > 20000000):
@@ -195,7 +228,7 @@ class JiraReviews:
                 return "approved"
         return "needs_input" if questions else "pending"
 
-    def poll(self, actor, review_id):
+    def poll(self, actor, review_id, *, _poll_token=None):
         with transaction(self.space.core) as conn:
             require_actor(conn, actor)
             row = conn.execute(
@@ -203,6 +236,11 @@ class JiraReviews:
             ).fetchone()
             if row is None:
                 raise AccessDenied()
+            if _poll_token is not None and (
+                row["poll_token"] != _poll_token
+                or row["poll_until"] <= datetime.now(timezone.utc)
+            ):
+                raise LeaseLost("Review polling lease lost")
             self.space.queue.get(actor, row["job_id"])
             try:
                 job, run = self._current(conn, actor, row["job_id"], row["version_id"])
@@ -226,10 +264,14 @@ class JiraReviews:
                 )
                 return _view(row | {"state": state})
         # Revalidate approved source ACL/hash before even a synthetic upload.
-        ScopedRetriever(self.space.knowledge(actor)).validate(
-            actor, decode(Snapshot, run["snapshot"])
-        )
+        from core.reviews.knowledge import knowledge_for
+
+        source_snapshot = decode(Snapshot, run["snapshot"])
+        ScopedRetriever(knowledge_for(
+            self.space, actor, source_snapshot.product, source_snapshot.product_release
+        )).validate(actor, source_snapshot)
         snapshot = None
+        transport_error = False
         try:
             snapshot, state = self._fetch(row)
         except (ReviewInvalid, UnsafeInput, ValidationError, KeyError, ValueError):
@@ -237,11 +279,19 @@ class JiraReviews:
         except (OSError, TimeoutError):
             # No automatic retry and no old approval after an uncertain observation.
             state = "pending"
+            transport_error = True
         with transaction(self.space.core) as conn:
             job, _ = self._current(conn, actor, row["job_id"], row["version_id"])
             current = conn.execute(
                 "SELECT * FROM ideco.jira_review_tasks WHERE id=%s FOR UPDATE", (review_id,)
             ).fetchone()
+            if _poll_token is not None and (
+                current["poll_token"] != _poll_token
+                or current["poll_until"] <= datetime.now(timezone.utc)
+            ):
+                raise LeaseLost("Review polling lease lost")
+            if current["checked_at"] != row["checked_at"]:
+                return _view(current)  # A newer observation already committed.
             if job["cancel_requested"]:
                 state = "cancelled"
             if current["state"] in {"quarantined", "expired", "cancelled"}:
@@ -265,8 +315,8 @@ class JiraReviews:
                 if current["issue_id"] is not None and current["issue_id"] != snapshot.issue_id:
                     state = "quarantined"
             conn.execute(
-                "UPDATE ideco.jira_review_tasks SET issue_id=COALESCE(issue_id,%s),state=%s,checked_at=clock_timestamp() WHERE id=%s",
-                (snapshot.issue_id if snapshot else None, state, review_id),
+                "UPDATE ideco.jira_review_tasks SET issue_id=COALESCE(issue_id,%s),state=%s,checked_at=clock_timestamp(),transport_error=%s WHERE id=%s",
+                (snapshot.issue_id if snapshot else None, state, transport_error, review_id),
             )
             if state != current["state"]:
                 event(

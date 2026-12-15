@@ -123,7 +123,7 @@ def test_actual_backup_restore_rehearsal_into_empty_disposable_database(
     try:
         result = restore(params, backup, manifest, binaries)
         assert (
-            result["counts"]["materials"] == 2 and len(result["schema_versions"]) == 7
+            result["counts"]["materials"] == 2 and len(result["schema_versions"]) == 8
         )
         with psycopg.connect(**params) as db:
             hashes = db.execute(

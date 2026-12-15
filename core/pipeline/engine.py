@@ -49,19 +49,30 @@ class Pipeline:
         )
         self.worker_id = uuid4()
 
-    def retriever(self, actor):
-        return ScopedRetriever(self.space.knowledge(actor))
+    def retriever(self, actor, *, brief=None, snapshot=None):
+        context = brief or snapshot
+        if context is None:
+            return ScopedRetriever(self.space.knowledge(actor))
+        from core.reviews.knowledge import knowledge_for
+
+        return ScopedRetriever(knowledge_for(
+            self.space, actor, context.product, context.product_release
+        ))
 
     def authorize_snapshot(self, lease, value):
         snapshot = decode(Snapshot, value)
-        self.retriever(lease.principal).validate(lease.principal, snapshot)
+        self.retriever(lease.principal, snapshot=snapshot).validate(lease.principal, snapshot)
+        if any(c.synthetic for c in snapshot.chunks):
+            raise ReleaseBlocked("synthetic_knowledge_source")
 
     def _invoke(self, lease, run, stage, schema, draft=None, extra=None):
         binding = self.config.registry.get(stage)
         snapshot = decode(Snapshot, run["snapshot"])
-        self.retriever(lease.principal).validate(lease.principal, snapshot)
+        self.retriever(lease.principal, snapshot=snapshot).validate(lease.principal, snapshot)
         if not snapshot.chunks or snapshot.quarantined:
             raise UnsafeInput("no_safe_grounding_sources")
+        if any(c.synthetic for c in snapshot.chunks):
+            raise ReleaseBlocked("synthetic_knowledge_source")
         payload = {
             "brief": run["brief"],
             "snapshot": snapshot.model_dump(mode="json"),
@@ -118,9 +129,11 @@ class Pipeline:
 
     def _fresh(self, actor, run):
         snapshot = decode(Snapshot, run["snapshot"])
-        self.retriever(actor).validate(actor, snapshot)
+        self.retriever(actor, snapshot=snapshot).validate(actor, snapshot)
         if not snapshot.chunks or snapshot.quarantined:
             raise ReleaseBlocked("unsafe_or_empty_grounding")
+        if any(c.synthetic for c in snapshot.chunks):
+            raise ReleaseBlocked("synthetic_knowledge_source")
         return snapshot
 
     def run_once(self):
@@ -186,7 +199,7 @@ class Pipeline:
         key = lease.step_key
         if key == "retrieve":
             brief = decode(Brief, run["brief"])
-            snapshot = self.retriever(lease.principal).retrieve(
+            snapshot = self.retriever(lease.principal, brief=brief).retrieve(
                 lease.principal,
                 brief.description + " " + brief.product,
                 lease.request.source_ids,

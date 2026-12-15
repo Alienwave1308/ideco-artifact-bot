@@ -12,6 +12,7 @@ class Chunk(Contract):
     end: int = Field(gt=0)
     text: str = Field(min_length=1, max_length=2000)
     title: str
+    synthetic: bool = False
 
 
 class Snapshot(Contract):
@@ -21,3 +22,5 @@ class Snapshot(Contract):
     query: str = Field(max_length=21000)
     chunks: tuple[Chunk, ...] = Field(max_length=12)
     quarantined: tuple[UUID, ...] = ()
+    product: str = Field(default="", max_length=150)
+    product_release: str = Field(default="", max_length=100)

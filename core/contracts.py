@@ -132,6 +132,7 @@ class SourceMetadata(Contract):
     title: str = Field(min_length=1)
     content_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     review: ReviewApproval | None = None
+    synthetic: bool = False
 
 
 class SourceDocument(SourceMetadata):

@@ -22,6 +22,7 @@ class ReviewRequest(Contract):
     artifact_hash: Hash
     pdf_hash: Hash | None = None
 
+
     @model_validator(mode="after")
     def phase_files(self):
         if (self.phase == "final") != (self.pdf_hash is not None):
@@ -61,6 +62,8 @@ class ReviewEvent(Contract):
     pdf_attachment_id: Identifier | None = None
     artifact_hash: Hash | None = None
     pdf_hash: Hash | None = None
+    filename: str | None = Field(default=None, min_length=1, max_length=180)
+    mime: str | None = Field(default=None, min_length=1, max_length=150)
 
 
 class IssueSnapshot(Contract):

@@ -68,8 +68,11 @@ class PipelineStore:
         screen(brief.description, outbound=True)
         if seed:
             screen(seed.text, outbound=True)
+        brief_payload = brief.model_dump(mode="json")
+        if not brief.product_release:
+            brief_payload.pop("product_release")
         extra = {
-            "brief": brief.model_dump(mode="json"),
+            "brief": brief_payload,
             "seed": seed.model_dump(mode="json") if seed else None,
             "document_id": str(document_id) if document_id else None,
             "expected_version": expected_version,
@@ -367,9 +370,9 @@ class PipelineStore:
         sources_valid = True
         if run["snapshot"]:
             try:
-                ScopedRetriever(self.space.knowledge(actor)).validate(
-                    actor, decode(Snapshot, run["snapshot"])
-                )
+                from core.reviews.knowledge import knowledge_for
+                snapshot = decode(Snapshot, run["snapshot"])
+                ScopedRetriever(knowledge_for(self.space, actor, snapshot.product, snapshot.product_release)).validate(actor, snapshot)
             except AccessDenied:
                 sources_valid = False
         records = self.stages(job_id)
@@ -435,7 +438,7 @@ class PipelineStore:
         if run["snapshot"]:
             from core.rag.service import ScopedRetriever
 
-            ScopedRetriever(self.space.knowledge(actor)).validate(
-                actor, decode(Snapshot, run["snapshot"])
-            )
+            from core.reviews.knowledge import knowledge_for
+            snapshot = decode(Snapshot, run["snapshot"])
+            ScopedRetriever(knowledge_for(self.space, actor, snapshot.product, snapshot.product_release)).validate(actor, snapshot)
         return row, decode(Draft, row["draft"])

@@ -37,7 +37,7 @@ class Uploads:
             result[key] = row[key].astimezone(ZoneInfo("Asia/Novosibirsk")).isoformat()
         return result
 
-    def create(self, actor, filename, mime, data):
+    def create(self, actor, filename, mime, data, *, _upload_id=None):
         # Reserve one of ten private slots before expensive parsing; a crash
         # leaves a visible quarantined record, never an approved input.
         with transaction(self.space.core) as conn:
@@ -46,16 +46,29 @@ class Uploads:
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s,0))",
                 (f"uploads:{actor.organization_id}:{actor.user_id}",),
             )
+            old = None
+            if _upload_id is not None:
+                old = conn.execute(
+                    "SELECT id FROM ideco.user_uploads WHERE id=%s", (_upload_id,)
+                ).fetchone()
+                if old:
+                    old = self._owned(conn, actor, _upload_id)
+                    if (old["filename"], old["mime"], old["sha256"]) != (
+                        filename, mime, sha256(data).hexdigest()
+                    ):
+                        raise JobConflict("Upload idempotency mismatch")
+                    if old["reasons"] != ["extraction_pending"]:
+                        return self.view(old)
             count = conn.execute(
                 "SELECT count(*) AS n FROM ideco.user_uploads WHERE user_id=%s AND organization_id=%s AND data IS NOT NULL",
                 (actor.user_id, actor.organization_id),
             ).fetchone()["n"]
-            if count >= 10:
+            if count >= 10 and old is None:
                 raise JobConflict("Upload quota exceeded")
             kind = validate(filename, mime, data)
-            ident = uuid4()
+            ident = _upload_id or uuid4()
             conn.execute(
-                "INSERT INTO ideco.user_uploads(id,user_id,organization_id,authz_version,filename,mime,sha256,data,state,reasons,expires_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'quarantined',%s,clock_timestamp()+make_interval(secs=>%s))",
+                "INSERT INTO ideco.user_uploads(id,user_id,organization_id,authz_version,filename,mime,sha256,data,state,reasons,expires_at) VALUES(%s,%s,%s,%s,%s,%s,%s,%s,'quarantined',%s,clock_timestamp()+make_interval(secs=>%s)) ON CONFLICT(id) DO NOTHING",
                 (
                     ident,
                     actor.user_id,
@@ -82,6 +95,10 @@ class Uploads:
             state, reasons, text = "rejected", ["extraction_failed"], None
         with transaction(self.space.core) as conn:
             row = self._owned(conn, actor, ident)
+            if row["state"] != "quarantined" or row["reasons"] != ["extraction_pending"]:
+                # Another extractor may already have completed, and an admin
+                # may have approved it. Never overwrite that later decision.
+                return self.view(row)
             row = conn.execute(
                 "UPDATE ideco.user_uploads SET state=%s,reasons=%s,extracted_text=%s WHERE id=%s RETURNING *",
                 (state, Jsonb(reasons), text, ident),

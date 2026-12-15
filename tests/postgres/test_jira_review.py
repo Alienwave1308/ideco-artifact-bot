@@ -296,6 +296,7 @@ def test_existing_job_idempotency_fingerprint_is_preserved_when_jira_not_selecte
         "extension": {"brief": brief.model_dump(mode="json"), "seed": None,
                       "document_id": None, "expected_version": 0},
     }
+    previous_identity["extension"]["brief"].pop("product_release", None)
     with pipeline.space.core.connect() as conn:
         assert conn.execute("SELECT request_hash FROM ideco.jobs WHERE id=%s", (job.id,)).fetchone()["request_hash"] == sha256(canonical(previous_identity).encode()).hexdigest()
 

@@ -1,4 +1,12 @@
 'use strict';
+document.addEventListener('DOMContentLoaded',()=>{
+  document.querySelectorAll('.poll-review').forEach(button=>button.addEventListener('click',()=>action(button,async()=>{await api('/api/reviews/'+encodeURIComponent(button.dataset.review)+'/poll',{});location.reload();})));
+  document.querySelectorAll('.receive-correction').forEach(button=>button.addEventListener('click',()=>action(button,async()=>{await api('/api/reviews/'+encodeURIComponent(button.dataset.review)+'/corrections',{event_id:button.dataset.event});location.reload();})));
+  document.querySelectorAll('.accept-correction').forEach(button=>button.addEventListener('click',()=>action(button,async()=>{const result=await api('/api/corrections/'+encodeURIComponent(button.dataset.id)+'/accept',{expected_hash:button.dataset.hash});location.assign('/jobs/'+encodeURIComponent(result.job_id));})));
+  document.querySelectorAll('.expert-proposal').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{const body={...Object.fromEntries(new FormData(form)),event_id:form.dataset.event};body.valid_until+='T00:00:00+07:00';await api('/api/reviews/'+encodeURIComponent(form.dataset.review)+'/knowledge',body);location.assign('/expert-knowledge');});}));
+  document.querySelectorAll('.approve-expert').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{await api('/api/expert-knowledge/'+encodeURIComponent(form.dataset.id)+'/approve',{expected_hash:form.dataset.hash,reference:form.elements.reference.value});location.reload();});}));
+  document.querySelectorAll('.revoke-expert').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{await api('/api/expert-knowledge/'+encodeURIComponent(form.dataset.id)+'/revoke',{reference:form.elements.reference.value});location.reload();});}));
+});
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
 function notice(message) { const n=document.querySelector('#notice'); n.textContent=message; n.hidden=false; setTimeout(()=>{n.hidden=true;},6000); }
 async function api(url, body, extra={}, method) {
@@ -15,7 +23,7 @@ let attempt=crypto.randomUUID(),lastPayload='';
 document.querySelector('#create-job')?.addEventListener('submit',async e=>{
   e.preventDefault();const form=e.currentTarget,button=form.querySelector('button[type="submit"]');
   const body={task_kind:form.elements.task_kind.value,brief:form.elements.brief.value,source_ids:[...form.querySelectorAll('[name="source_ids"]:checked')].map(i=>i.value)};
-  if(form.elements.material_type){for(const key of ['material_type','output_format','product','audience','goal','source_text'])body[key]=form.elements[key].value;}
+  if(form.elements.material_type){for(const key of ['material_type','output_format','product','product_release','audience','goal','source_text'])body[key]=form.elements[key].value;}
   if(form.elements.upload_id?.value)body.upload_id=form.elements.upload_id.value;
   if(JSON.stringify(body)!==lastPayload){attempt=crypto.randomUUID();lastPayload=JSON.stringify(body);}
   button.disabled=true;const error=document.querySelector('#form-error');error.textContent='';

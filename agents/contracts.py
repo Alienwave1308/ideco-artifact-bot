@@ -49,6 +49,7 @@ class Brief(Contract):
     material_type: Literal["article", "presentation", "post", "letter"] = "article"
     output_format: Literal["docx", "pptx"] = "docx"
     product: str = Field(default="", max_length=150)
+    product_release: str = Field(default="", max_length=100)
     audience: str = Field(default="", max_length=300)
     goal: str = Field(default="", max_length=1000)
     tone: Literal["neutral", "formal", "concise"] = "neutral"

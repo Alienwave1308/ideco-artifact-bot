@@ -115,6 +115,7 @@ class CreateJob(Input):
     )
     output_format: str = Field(default="docx", pattern="^(docx|pptx)$")
     product: str = Field(default="", max_length=150)
+    product_release: str = Field(default="", max_length=100)
     audience: str = Field(default="", max_length=300)
     goal: str = Field(default="", max_length=1000)
     source_text: str = Field(default="", max_length=30000)
@@ -160,8 +161,22 @@ def create_app(config, space, *, pipeline_config=None):
     billing = Billing(space.core)
     pipeline = Pipeline(space, pipeline_config)
     app_pipeline = pipeline
+    poller = None
+    if config.review_polling_enabled:
+        if pipeline.config.jira_reviews is None or not pipeline.config.jira_reviews.transport.synthetic:
+            raise ValueError("Local review polling requires an explicitly configured synthetic transport")
+        from core.reviews.poller import ReviewPoller
+
+        poller = ReviewPoller(pipeline.config.jira_reviews, interval_seconds=config.review_poll_interval_seconds)
     profiles = {i.key: i for i in config.identities}
     templates = Jinja2Templates(directory=str(ROOT / "templates"))
+
+    def local_datetime(value):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+
+        moment = datetime.fromisoformat(value) if isinstance(value, str) else value
+        return moment.astimezone(ZoneInfo("Asia/Novosibirsk")).strftime("%d.%m.%Y %H:%M")
 
     def stage_label(key):
         labels = {
@@ -189,8 +204,14 @@ def create_app(config, space, *, pipeline_config=None):
         "official_master_not_supplied": "Нужна официальная мастер-презентация",
         "invalid_agent_output": "Ответ агента не прошёл проверку формата или доказательств",
         "release_not_enabled": "Выдача материалов ещё не включена",
+        "jira_review_pending": "Ожидаем ревьюера или подтверждение продакта",
+        "jira_review_needs_revision": "Ревьюер запросил новую версию материала",
+        "jira_review_not_configured": "Сервис Jira-ревью ещё не настроен",
+        "jira_review_not_releasable": "Тестовое или устаревшее согласование не разрешает выдачу",
+        "synthetic_knowledge_source": "Источник содержит тестовый ответ эксперта",
     }
     templates.env.globals.update(
+        local_datetime=local_datetime,
         status_labels=STATUS,
         task_labels=TASKS,
         stage_label=stage_label,
@@ -202,7 +223,20 @@ def create_app(config, space, *, pipeline_config=None):
     @asynccontextmanager
     async def lifespan(app):
         task = None
+        review_task = None
         stop = asyncio.Event()
+        if poller is not None:
+            async def review_loop():
+                while not stop.is_set():
+                    try:
+                        await asyncio.to_thread(poller.run_once)
+                    except Exception:
+                        pass  # No raw Jira documents or credentials in logs.
+                    try:
+                        await asyncio.wait_for(stop.wait(), timeout=1)
+                    except TimeoutError:
+                        pass
+            review_task = asyncio.create_task(review_loop())
         if config.worker_enabled:
             from web.worker import DemoWorker
 
@@ -230,6 +264,8 @@ def create_app(config, space, *, pipeline_config=None):
         stop.set()
         if task:
             await task
+        if review_task:
+            await review_task
 
     app = FastAPI(
         debug=False, docs_url=None, redoc_url=None, openapi_url=None, lifespan=lifespan
@@ -302,6 +338,9 @@ def create_app(config, space, *, pipeline_config=None):
         RendererUnavailable,
     ):
         app.add_exception_handler(cls, conflict)
+    from core.reviews.jira import ReviewInvalid, ReviewPending
+    app.add_exception_handler(ReviewInvalid, conflict)
+    app.add_exception_handler(ReviewPending, conflict)
 
     @app.exception_handler(psycopg.Error)
     async def db_error(request, exc):
@@ -536,6 +575,7 @@ def create_app(config, space, *, pipeline_config=None):
                     else prefs["output_format"]
                 ),
                 product=body.product,
+                product_release=body.product_release,
                 audience=body.audience or prefs["audience"],
                 tone=prefs["tone"],
                 language=prefs["language"],
@@ -589,6 +629,7 @@ def create_app(config, space, *, pipeline_config=None):
                 seed=seed,
                 task_kind=body.task_kind,
                 input_reference=input_reference,
+                jira_review=pipeline.config.jira_reviews is not None,
             )
             return job.model_dump(mode="json") | {
                 "document_id": str(document_id),
@@ -747,8 +788,6 @@ def create_app(config, space, *, pipeline_config=None):
     def resume(job_id: UUID, current=Depends(admin)):
         return {"status": space.queue.resume(current, job_id).value}
 
-    app.include_router(api)
-
     def page_actor(request):
         try:
             return sessions.resolve(request)
@@ -756,6 +795,10 @@ def create_app(config, space, *, pipeline_config=None):
             if e.status_code == 401:
                 return None
             raise
+
+    from web.reviews import install
+    install(app, api, pipeline, actor, page_actor, render)
+    app.include_router(api)
 
     @app.get("/workspace")
     def workspace(request: Request):
@@ -827,6 +870,8 @@ def create_app(config, space, *, pipeline_config=None):
             pipeline=view,
             editable=editable,
             feedback=userdata.feedback(current, job_id),
+            jira_reviews=(pipeline.config.jira_reviews.list(current, job_id)
+                          if pipeline.config.jira_reviews else []),
             active="workspace",
         )
 

@@ -20,8 +20,12 @@ class WebConfig:
     worker_enabled: bool = False
     rate_id: UUID | None = None
     channel_bots: tuple[tuple[str, int], ...] = ()
+    review_polling_enabled: bool = False
+    review_poll_interval_seconds: int = 60
 
     def validate(self):
+        if type(self.review_polling_enabled) is not bool or type(self.review_poll_interval_seconds) is not int or not 1 <= self.review_poll_interval_seconds <= 3600:
+            raise ValueError("Explicit bounded review polling configuration required")
         if len(dict(self.channel_bots)) != len(self.channel_bots) or any(
             channel not in {"telegram", "max"} or type(ident) is not int or ident <= 0
             for channel, ident in self.channel_bots

@@ -2,6 +2,10 @@
 
 This branch contains the next version of the service. It is not a deployed or accepted production release.
 
+## Review correction and knowledge workflow
+
+Migration 008 adds correction provenance, independently approved expert knowledge and persisted polling leases/schedules. Internal owners can quarantine a reviewer-bound attachment, explicitly adopt its approved extracted text as a new immutable version and repeat the complete checking pipeline. Expert answers require separate methodology-owner approval and are scoped by employee/product/release/expiry; synthetic knowledge blocks model dispatch. Review and knowledge screens inherit the local session/Origin/CSRF and source boundaries. An opt-in background loop accepts only the configured synthetic transport. Images/incomplete extraction remain quarantined, incoming layouts are not preserved, and no live service or legacy runtime is switched. See [review-followup.md](review-followup.md).
+
 ## Offline two-phase Jira review
 
 An opt-in, persisted review workflow now requests content review before rendering and final product review of the exact Office/PDF files before delivery. The coordinator handles questions, separate human approval, idempotent submission, waiting without a worker lease, version/hash binding and immutable event history. Migration 007 extends forced RLS; older migrations are unchanged. Only a synthetic transport is provided, and synthetic evidence cannot authorize delivery. Live Jira, service-account permissions, event protocol acceptance, polling daemon, external reviewer usage accounting and revised-file ingestion remain integration work. Existing web/channel creation paths and legacy runtime are not switched. See [jira-review-protocol.md](jira-review-protocol.md) for composition, limits and tests.

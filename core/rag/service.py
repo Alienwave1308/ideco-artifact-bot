@@ -26,6 +26,7 @@ class ScopedRetriever:
         ids = tuple(source_ids) or tuple(
             m.resource.id for m in self.knowledge.search(actor, "")[:64]
         )
+        ids = tuple(dict.fromkeys(ids + tuple(getattr(self.knowledge, "supplement_ids", ()))))
         if len(ids) > 64:
             raise ValueError("Source selection too large")
         docs = self.knowledge.get_many(actor, ids)
@@ -61,6 +62,7 @@ class ScopedRetriever:
                         end=end,
                         text=text,
                         title=doc.title,
+                        synthetic=doc.synthetic,
                     )
                 )
                 if len(chunks) > 2000:
@@ -104,11 +106,18 @@ class ScopedRetriever:
             query=query,
             chunks=selected,
             quarantined=tuple(quarantine),
+            product=getattr(self.knowledge, "product", ""),
+            product_release=getattr(self.knowledge, "product_release", ""),
         )
         self.validate(actor, result)
         return result
 
     def validate(self, actor, snapshot):
+        if (snapshot.product, snapshot.product_release) != (
+            getattr(self.knowledge, "product", ""),
+            getattr(self.knowledge, "product_release", ""),
+        ):
+            raise AccessDenied("rag_product_context_changed")
         if (actor.user_id, actor.organization_id, actor.authz_version) != (
             snapshot.user_id,
             snapshot.organization_id,
@@ -125,6 +134,7 @@ class ScopedRetriever:
                 doc.resource.version != chunk.version
                 or doc.content_sha256 != chunk.source_hash
                 or doc.title != chunk.title
+                or doc.synthetic != chunk.synthetic
                 or not 0 <= chunk.start < chunk.end <= len(doc.content)
                 or doc.content[chunk.start : chunk.end] != chunk.text
             ):

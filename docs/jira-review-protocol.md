@@ -2,14 +2,18 @@
 
 This is a candidate machine contract and an offline implementation, not a
 verified description of a corporate Jira installation. No live Jira client,
-credentials, webhooks, account provisioning or background polling daemon is
-included. The public examples use artificial identifiers and documents.
+credentials, webhooks or account provisioning is included. The public
+examples use artificial identifiers and documents. The follow-up in
+[review-followup.md](review-followup.md) adds corrected-file quarantine,
+governed expert answers, a local review screen and an optional synthetic
+polling loop; it supersedes the corresponding preparation-only limits below.
 
 ## Composition
 
-Apply migrations 001–007 with the existing explicit operator procedure.
+Apply migrations 001–008 with the existing explicit operator procedure.
 Migration 007 adds coordinator-only, forced-RLS review tasks and immutable
-event history. Runtime role validation now checks all 37 protected tables.
+event history; 008 adds correction provenance, expert knowledge and polling
+leases. Runtime role validation now checks all 39 protected tables.
 Earlier migration files are unchanged.
 
 ```python
@@ -93,8 +97,8 @@ A Done status and a filename containing `final` do not confer approval.
 The coordinator downloads the specific result attachments and checks their
 actual bytes against the submitted hashes. A reviewer-edited file is not
 silently substituted: it must enter a separately validated new version and
-repeat fact/review/render/design checks. Importing corrected files and
-governed expert answers into RAG remain separate integration work.
+repeat fact/review/render/design checks. Corrected-file quarantine and
+governed expert answers are implemented in [review-followup.md](review-followup.md).
 
 Freshness defaults to 300 seconds and the task deadline to 24 hours; these
 are bounded development settings, not a production SLA. Missing, stale,
