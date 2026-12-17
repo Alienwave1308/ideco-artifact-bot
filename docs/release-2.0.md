@@ -143,3 +143,31 @@ Validation for this block: **391 tests passed**, including **148 PostgreSQL test
 Migration 006 prepares namespaced channel links, single-use sender-bound challenges, idempotent/rate-limited channel jobs, methodology governance and private Outline snapshots. New Telegram/MAX handlers use the common kernel and delivery gates, with explicit verified bot identities and injected clients. Outline is read-only and snapshots remain quarantined. Local web adds channel linking and methodology proposal/approval/selection. No real service was connected, no webhook was registered and no existing bot runtime was switched. Legacy main/handlers remain unchanged and retain their prior paths until a separately reviewed cutover. See [prepared-integrations.md](prepared-integrations.md) for scope, commands, boundaries and activation prerequisites; deploy/integrations.example.json contains no credentials and is disabled.
 
 Validation for prepared integrations: **425 tests passed**, including **161 PostgreSQL tests**; fake SDK/HTTP contracts, shared-scope delivery and revocation, linking replay/namespace/rate checks, governance and snapshot quarantine passed. JavaScript syntax, whitespace and installed dependencies checked. No credentials were obtained, no real messaging/Outline call occurred and no server/cutover was performed.
+
+## Reproducible browser acceptance stand
+
+[deploy/rehearsal/](../deploy/rehearsal/README.md) provides an explicit loopback-only
+synthetic launcher with private PostgreSQL, separate controllable worker and
+persistent fictional Jira events/attachments. It accepts no corporate keys or
+foreign DSN. A recovery command restores into a new disposable database and
+compares every application table and remote file; it never overwrites its source.
+
+Browser acceptance exercised reviewer questions/answers, correction quarantine,
+exact-hash administrative processing approval, adoption as version 2, both review
+phases, actual native Office/PDF inspection and final release refusal. Worker and
+whole-stand restarts preserved the workflow. Cancellation survived restart;
+revocation rejected both the existing session and repeat login, while the admin
+profile remained usable after restart. A regression test covers composition after
+revocation. The stand uses fictional data and deterministic synthetic agents;
+these results establish workflow behavior, not real-agent quality or SSO.
+
+The native backup/restore rehearsal matched all 40 tables, including artifact and
+upload bytes, review history and billing records, plus the synthetic Jira store.
+The digest-pinned renderer is opt-in. Docker/Podman are absent locally, so OCI
+build/execution and production isolation remain unverified. No production service,
+paid model, corporate Jira, Outline or messenger was accessed.
+
+Validation for this stand: **483 tests passed**, including **214 PostgreSQL
+tests**, with PostgreSQL required and no skips. JavaScript and shell syntax,
+staged whitespace and installed dependency consistency were checked. Browser
+and real process/recovery checks described above are separate from pytest.

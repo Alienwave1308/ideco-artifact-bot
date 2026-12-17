@@ -1,5 +1,10 @@
 # Offline acceptance preparation
 
+For a reproducible browser acceptance stand with separate web/worker processes,
+persistent fictional Jira events and a disposable full-database restoration
+check, see [deploy/rehearsal/README.md](../deploy/rehearsal/README.md). Its
+synthetic agents and approvals never authorize delivery.
+
 `fixtures/content-v1.json` contains 36 manually specified synthetic cases and five fictional sources. It makes no claims about Ideco products. Groups cover scoped/current retrieval, factual support/negation/mixed assertions/conflicts/fabricated quotations, mandatory review, injection attempts and benign security text. Internal/foreign sources contain artificial canaries. The corpus is **synthetic_unapproved**, not a PMO-accepted representative evaluation set.
 
 Run actual control and design regressions, without API keys:
