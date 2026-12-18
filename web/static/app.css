@@ -1026,3 +1026,16 @@ nav a span { color: var(--ideco-purple); }
 .review-panel + .review-panel { margin-top: 20px; }
 .review-panel .mono { overflow-wrap: anywhere; }
 .review-file-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-top: 12px; }
+
+/* Workflow states use the project palette, with text labels alongside color. */
+.badge.waiting_review,.badge.needs_input,.badge.resuming,.badge.capacity_paused {
+  background:var(--ideco-lavender); color:var(--ideco-deep-purple)
+}
+.badge.needs_revision,.badge.configuration,.badge.budget_paused,.badge.sources_required {
+  background:var(--ideco-light-pink); color:var(--ideco-deep-purple)
+}
+.badge.technical_error,.badge.quarantined,.badge.release_blocked {
+  background:var(--ideco-light-pink); color:var(--ideco-deep-purple)
+}
+.job-guidance { margin-block:20px; overflow-wrap:anywhere }
+.job-guidance .button { margin-top:8px; white-space:normal }

@@ -24,7 +24,9 @@ class BillingConflict(RuntimeError):
 
 
 class BudgetExceeded(RuntimeError):
-    pass
+    def __init__(self, message, *, code="budget_exceeded"):
+        super().__init__(message)
+        self.code = code
 
 
 class CallInProgress(BillingConflict):
@@ -211,7 +213,7 @@ class Billing:
                 (job["id"],),
             ).fetchone()["n"]
             if calls >= job["max_api_calls"]:
-                raise BudgetExceeded("Job call limit reached")
+                raise BudgetExceeded("Job call limit reached", code="job_call_limit")
             rate_row = conn.execute(
                 "SELECT * FROM ideco.rate_cards WHERE id=%s", (rate_id,)
             ).fetchone()
@@ -222,7 +224,7 @@ class Billing:
                 "SELECT * FROM ideco.budget_periods WHERE starts_at<=clock_timestamp() AND ends_at>clock_timestamp()"
             ).fetchone()
             if not period:
-                raise BudgetExceeded("No active budget period")
+                raise BudgetExceeded("No active budget period", code="budget_period_missing")
             counts = conn.execute(
                 """SELECT count(*) AS total,count(*) FILTER(WHERE j.user_id=%s AND j.organization_id=%s) AS usr,
                 count(*) FILTER(WHERE j.organization_id=%s) AS org FROM ideco.budget_reservations r
@@ -239,7 +241,7 @@ class Billing:
                 or counts["usr"] >= period["parallel_user"]
                 or counts["org"] >= period["parallel_organization"]
             ):
-                raise BudgetExceeded("API concurrency limit reached")
+                raise BudgetExceeded("API concurrency limit reached", code="api_capacity_busy")
             keys = [
                 ("global", "global"),
                 ("category", job["budget_category"]),

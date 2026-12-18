@@ -27,6 +27,7 @@ from agents.runtime import AgentUnavailable
 from core.pipeline.design import RendererUnavailable
 from core.pipeline.guards import UnsafeInput, InvalidAgentOutput
 from web.security import Sessions, LocalBoundary, COOKIE
+from web.job_status import present_job, failure_reason
 
 ROOT = Path(__file__).parent
 STATUS = {
@@ -194,30 +195,12 @@ def create_app(config, space, *, pipeline_config=None):
             " · проход " + str(int(key.split("_")[1]) + 1) if "_" in key else ""
         )
 
-    reasons = {
-        "agent_not_configured": "Обязательный агент ещё не подключён",
-        "corpus_not_approved_for_provider": "Передача этих источников провайдеру не согласована",
-        "outbound_policy_not_approved": "Политика передачи данных не утверждена",
-        "unsafe_input_quarantined": "Входной материал требует проверки безопасности",
-        "source_or_membership_changed": "Доступ к источникам изменился",
-        "no_relevant_sources": "В выбранных источниках нет подходящих фрагментов",
-        "official_master_not_supplied": "Нужна официальная мастер-презентация",
-        "invalid_agent_output": "Ответ агента не прошёл проверку формата или доказательств",
-        "release_not_enabled": "Выдача материалов ещё не включена",
-        "jira_review_pending": "Ожидаем ревьюера или подтверждение продакта",
-        "jira_review_needs_revision": "Ревьюер запросил новую версию материала",
-        "jira_review_not_configured": "Сервис Jira-ревью ещё не настроен",
-        "jira_review_not_releasable": "Тестовое или устаревшее согласование не разрешает выдачу",
-        "synthetic_knowledge_source": "Источник содержит тестовый ответ эксперта",
-    }
     templates.env.globals.update(
         local_datetime=local_datetime,
         status_labels=STATUS,
         task_labels=TASKS,
         stage_label=stage_label,
-        failure_reason=lambda code: reasons.get(
-            code, "Этап требует проверки администратором"
-        ),
+        failure_reason=failure_reason,
     )
 
     @asynccontextmanager
@@ -646,9 +629,22 @@ def create_app(config, space, *, pipeline_config=None):
             current, request, idempotency_key, steps=("demo",)
         ).model_dump(mode="json")
 
+    def job_reviews(current, job):
+        return (pipeline.config.jira_reviews.list(current, UUID(job["id"]))
+                if pipeline.config.jira_reviews else [])
+
+    def describe_job(current, job, reviews=None, *, result_unavailable=False):
+        if reviews is None:
+            reviews = job_reviews(current, job) if job["status"] == "blocked" else []
+        presentation = present_job(job, reviews, result_unavailable=result_unavailable)
+        if current.organization_kind is not OrganizationKind.IDECO:
+            presentation["review_id"] = None
+        return job | {"presentation":presentation}
+
     @api.get("/jobs/{job_id}")
     def get_job(job_id: UUID, current=Depends(actor)):
-        return space.queue.get(current, job_id).model_dump(mode="json")
+        job = space.queue.get(current, job_id).model_dump(mode="json")
+        return describe_job(current, job)
 
     @api.post("/jobs/{job_id}/cancel")
     def cancel_job(job_id: UUID, current=Depends(actor)):
@@ -809,7 +805,7 @@ def create_app(config, space, *, pipeline_config=None):
             request,
             "workspace.html",
             current,
-            jobs=space.jobs(current),
+            jobs=[describe_job(current, job) for job in space.jobs(current)],
             sources=space.sources(current),
             budget=space.budget(current),
             active="workspace",
@@ -826,6 +822,7 @@ def create_app(config, space, *, pipeline_config=None):
         job = space.queue.get(current, job_id).model_dump(mode="json")
         view = pipeline.store.view(current, job_id)
         result = None
+        result_unavailable = False
         if job["status"] == "succeeded":
             try:
                 result = (
@@ -843,7 +840,7 @@ def create_app(config, space, *, pipeline_config=None):
                 # Preserve history, while all result/download endpoints keep their gate.
                 if view is None:
                     raise
-                job["status"] = "blocked"
+                result_unavailable = True
 
         editable = None
         if (
@@ -861,6 +858,8 @@ def create_app(config, space, *, pipeline_config=None):
                 pass
         if view and result and result.get("draft"):
             editable = result["draft"]
+        reviews = job_reviews(current, job)
+        job = describe_job(current, job, reviews, result_unavailable=result_unavailable)
         return render(
             request,
             "job.html",
@@ -870,8 +869,7 @@ def create_app(config, space, *, pipeline_config=None):
             pipeline=view,
             editable=editable,
             feedback=userdata.feedback(current, job_id),
-            jira_reviews=(pipeline.config.jira_reviews.list(current, job_id)
-                          if pipeline.config.jira_reviews else []),
+            jira_reviews=reviews,
             active="workspace",
         )
 

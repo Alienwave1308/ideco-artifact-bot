@@ -23,7 +23,10 @@ def private_directory(path, marker_name, marker_value):
     root.mkdir(parents=True, mode=0o700, exist_ok=True)
     root.chmod(0o700)
     marker = root / marker_name
-    marker.write_text(marker_value)
+    # A validated marker is immutable. Rewriting it briefly truncates the file
+    # and makes another worker reject the otherwise valid directory.
+    if not marker.exists():
+        marker.write_text(marker_value)
     marker.chmod(0o600)
     return root
 

@@ -171,3 +171,25 @@ Validation for this stand: **483 tests passed**, including **214 PostgreSQL
 tests**, with PostgreSQL required and no skips. JavaScript and shell syntax,
 staged whitespace and installed dependency consistency were checked. Browser
 and real process/recovery checks described above are separate from pytest.
+
+## Understandable job states and bounded failure drills
+
+Web job cards and the workspace now distinguish reviewer waiting/questions,
+corrections, configuration, quarantine, budget/capacity pauses, reconciliation and
+technical errors, with a specific next action. Sequential polling notices stage
+and review changes while the queue status stays unchanged, and preserves unsaved
+form input. Technical queue enums, access control and release gates are retained.
+Budget refusals now pause before dispatch instead of becoming generic failed jobs.
+
+Local drills cover duplicate submissions, six workers/two owners, contention for
+the last budget reservation, three separate-process worker termination points,
+a truly killed hung renderer process and concurrent review-event replay.
+See [job-status-resilience.md](job-status-resilience.md) for reproduction and limits.
+These synthetic checks do not establish production capacity or real-agent quality.
+
+Validation for this block: **506 tests passed**, including **223 PostgreSQL tests**,
+with PostgreSQL required and no skips. The bounded 12-job/6-worker local drill
+finished in 6.723 seconds on this run; that number includes synthetic stage work
+and is not a production capacity estimate. JavaScript syntax, staged whitespace
+and installed dependency consistency were checked. Browser checks separately
+confirmed automatic review-state updates and preservation of unsaved input.

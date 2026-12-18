@@ -8,7 +8,8 @@ document.addEventListener('DOMContentLoaded',()=>{
   document.querySelectorAll('.revoke-expert').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{await api('/api/expert-knowledge/'+encodeURIComponent(form.dataset.id)+'/revoke',{reference:form.elements.reference.value});location.reload();});}));
 });
 const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
-function notice(message) { const n=document.querySelector('#notice'); n.textContent=message; n.hidden=false; setTimeout(()=>{n.hidden=true;},6000); }
+let noticeTimer;
+function notice(message,sticky=false) { clearTimeout(noticeTimer); const n=document.querySelector('#notice'); n.textContent=message; n.hidden=false; if(!sticky)noticeTimer=setTimeout(()=>{n.hidden=true;},6000); }
 async function api(url, body, extra={}, method) {
   const response=await fetch(url,{method:method||(body===undefined?'GET':'POST'),credentials:'same-origin',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf||'',...extra},body:body===undefined?undefined:JSON.stringify(body)});
   const data=await response.json();
@@ -32,8 +33,14 @@ document.querySelector('#create-job')?.addEventListener('submit',async e=>{
 document.querySelector('#cancel-job')?.addEventListener('click',e=>action(e.currentTarget,async()=>{await api('/api/jobs/'+encodeURIComponent(e.currentTarget.dataset.job)+'/cancel',{});location.reload();}));
 document.querySelector('#copy-result')?.addEventListener('click',e=>action(e.currentTarget,async()=>{await navigator.clipboard.writeText(document.querySelector('#result-text').textContent);notice('Текст скопирован.');}));
 const detail=document.querySelector('[data-job-id]');
-if(detail&&['queued','running'].includes(detail.dataset.jobState)){
- const timer=setInterval(async()=>{try{const job=await api('/api/jobs/'+encodeURIComponent(detail.dataset.jobId));if(job.status!==detail.dataset.jobState){clearInterval(timer);location.reload();}}catch(e){clearInterval(timer);notice(e.message);}},2000);
+if(detail?.dataset.jobPoll==='true'){
+ let unsaved=false;
+ for(const form of document.querySelectorAll('#edit-material,#feedback-form')){
+  form.addEventListener('input',()=>{unsaved=true;});
+  form.addEventListener('change',()=>{unsaved=true;});
+ }
+ const poll=async()=>{try{const job=await api('/api/jobs/'+encodeURIComponent(detail.dataset.jobId));if(job.presentation.refresh_token!==detail.dataset.jobRefresh){if(unsaved){notice('Состояние задания изменилось. Сохраните введённые правки или обновите страницу.',true);return;}location.reload();return;}if(job.presentation.poll)setTimeout(poll,2000);}catch(e){notice(e.message);}};
+ setTimeout(poll,2000);
 }
 document.querySelectorAll('.limit-form').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{await api('/api/admin/limits',{period_id:form.dataset.period,kind:form.dataset.kind,key:form.dataset.key,limit_usd:form.elements.limit_usd.value});location.reload();});}));
 document.querySelectorAll('.reconcile-form').forEach(form=>form.addEventListener('submit',e=>{e.preventDefault();action(form.querySelector('button'),async()=>{const data=new FormData(form);const body={reference:data.get('reference'),unbilled:data.get('outcome')==='unbilled',provider_request_id:data.get('provider_request_id')||null};for(const key of ['input_tokens','output_tokens','cache_read_tokens','cache_write_tokens'])body[key]=Number(data.get(key));await api('/api/admin/calls/'+encodeURIComponent(form.dataset.call)+'/reconcile',body);location.reload();});}));

@@ -13,6 +13,7 @@ from core.coordination import transaction, canonical
 from core.errors import AccessDenied
 from core.jobs.runtime import LeaseLost, JobConflict, lock_lease
 from core.finance import has_open_calls
+from core.billing.ledger import BudgetExceeded
 from core.pipeline.guards import (
     screen,
     UnsafeInput,
@@ -151,6 +152,8 @@ class Pipeline:
             self.space.queue.complete(lease, lease.job_id)
         except LeaseLost:
             pass
+        except BudgetExceeded as exc:
+            self._block(lease, exc.code)
         except (AgentUnavailable, RendererUnavailable) as exc:
             self._block(
                 lease,
