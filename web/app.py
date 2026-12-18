@@ -794,6 +794,8 @@ def create_app(config, space, *, pipeline_config=None):
 
     from web.reviews import install
     install(app, api, pipeline, actor, page_actor, render)
+    from web.admin_tools import install as install_admin_tools
+    install_admin_tools(app,api,space,actor,page_actor,render)
     app.include_router(api)
 
     @app.get("/workspace")

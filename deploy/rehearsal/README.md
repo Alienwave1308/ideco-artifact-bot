@@ -113,3 +113,16 @@ counts and hashes, not document bodies or credentials. A running instance
 is rejected; this is a quiescent synthetic rehearsal, not a production
 backup/retention/RPO policy. Existing migration checksum validation runs on
 each reopened stand. No server service, schedule or autostart is installed.
+
+## Local service-notification inbox
+
+After creating eligible service events, an explicit operator command prepares and
+dispatches at most 100 notifications to a private persistent synthetic inbox:
+
+```sh
+sh deploy/rehearsal/run.sh notifications --state-dir /private/tmp/ideco-rehearsal-demo
+```
+
+The admin notification page displays those delivery attempts; its Prepare button
+only queues events. No live sender or background notification service is enabled.
+See [access-notifications-mobile.md](../../docs/access-notifications-mobile.md).

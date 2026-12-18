@@ -193,3 +193,28 @@ finished in 6.723 seconds on this run; that number includes synthetic stage work
 and is not a production capacity estimate. JavaScript syntax, staged whitespace
 and installed dependency consistency were checked. Browser checks separately
 confirmed automatic review-state updates and preservation of unsaved input.
+
+## Existing-user administration, mobile use and service notifications
+
+Migration 009 adds immutable access audit, a narrow administrator-only membership
+mutation function and coordinator-only notification delivery state. Runtime core
+has no direct identity-write grant. Existing membership role changes/block/revoke
+use optimistic versions, invalidate old sessions/links/jobs and preserve unresolved
+API charges. Self-change and partner elevation are denied. No identities are
+provisioned, no corporate permissions changed and no SSO integration is implied.
+
+The new access/delivery pages and mobile/keyboard changes were inspected at 320,
+390, 768 and 1280px in browser viewports. A table-label positioning defect causing
+page overflow was reproduced and fixed. Synthetic notification delivery uses only
+a persistent private local inbox with stable keys, leases, bounded retry/redrive
+and fixed content; no live sender or automatic notification loop is enabled.
+See [access-notifications-mobile.md](access-notifications-mobile.md) for boundaries,
+commands and remaining corporate acceptance requirements.
+
+Validation: **530 tests passed**, including **247 PostgreSQL tests**, no skips.
+Migration upgrade/checksum/restore, access/CSRF/revocation/audit, worker termination,
+notification deduplication/backoff and app-role denial passed. JS syntax, staged
+whitespace and installed dependencies checked. Browser checks separately confirmed
+mobile creation/cancellation, input preservation, partner denial, keyboard
+skip-to-main/Enter submission and access audit. Physical devices, production,
+SSO/real agents/channels and OCI isolation remain outside this local result.

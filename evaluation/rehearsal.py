@@ -358,7 +358,7 @@ def serve(root,port,image=None):
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command",choices=["preflight","serve","worker","status","event","control","recovery-check","revoke"])
+    parser.add_argument("command",choices=["preflight","serve","worker","status","event","control","recovery-check","revoke","notifications"])
     parser.add_argument("--state-dir",type=Path)
     parser.add_argument("--port",type=int,default=8767)
     parser.add_argument("--renderer-image")
@@ -383,6 +383,21 @@ def main():
             pg=shutil.which("pg_dump") or "/opt/homebrew/opt/postgresql@17/bin/pg_dump"
             proof=recovery_check(params,root/"remote",root/"backups"/uuid4().hex,Path(pg).parent)
             print(json.dumps(proof))
+    elif args.command=="notifications":
+        from core.notifications import Notifications, Dispatcher
+        from evaluation.notification_sink import LocalNotificationSink
+        _,space=from_active(root)
+        deliveries=Notifications(space)
+        created=deliveries.enqueue()
+        sink=LocalNotificationSink(root/"notification-inbox")
+        dispatcher=Dispatcher(deliveries,sink)
+        processed=0
+        for _ in range(100):
+            if not dispatcher.run_once():break
+            processed+=1
+        admin=PostgresPrincipalDirectory(space.app,UUID(int=1)).get_principal(UUID(int=12))
+        print(json.dumps({"synthetic":True,"enqueued":created,"processed":processed,
+                          "counts":deliveries.counts(admin),"inbox_messages":len(sink.messages())}))
     elif args.command=="event":
         active(root)
         if not args.issue or not args.kind:

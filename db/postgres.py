@@ -54,9 +54,9 @@ def _validate_role(connection: psycopg.Connection, role: str = "ideco_app") -> N
         ('organizations','users','memberships','materials','source_versions','document_contents','reviews',
          'jobs','job_steps','budget_periods','budget_accounts','rate_cards','budget_reservations',
          'reservation_accounts','provider_usage','provider_outputs','outbox_events','web_sessions','demo_results',
-         'pipeline_documents','pipeline_runs','pipeline_versions','pipeline_stages','pipeline_artifacts','user_uploads','user_preferences','user_feedback','legacy_imports','worker_heartbeats','channel_challenges','channel_links','channel_requests','methodology_versions','methodology_heads','outline_snapshots','jira_review_tasks','jira_review_events','jira_corrections','expert_knowledge')"""
+         'pipeline_documents','pipeline_runs','pipeline_versions','pipeline_stages','pipeline_artifacts','user_uploads','user_preferences','user_feedback','legacy_imports','worker_heartbeats','channel_challenges','channel_links','channel_requests','methodology_versions','methodology_heads','outline_snapshots','jira_review_tasks','jira_review_events','jira_corrections','expert_knowledge','access_audit','notification_deliveries')"""
     ).fetchone()
-    if guard["n"] != 39 or guard["guarded"] is not True:
+    if guard["n"] != 41 or guard["guarded"] is not True:
         raise UnsafeDatabaseRole(
             "Runtime requires enabled and forced RLS on all protected tables"
         )
